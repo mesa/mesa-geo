@@ -934,18 +934,15 @@ class RasterLayer(RasterBase):
         src_crs = rio.crs.CRS.from_user_input(layer.crs)
         dst_crs = rio.crs.CRS.from_user_input(crs)
         if not layer.crs.is_exact_same(crs):
-            transform, _, _ = calculate_default_transform(
-                src_crs,
-                dst_crs,
-                self.width,
-                self.height,
-                *layer.total_bounds,
-            )
+            # The cells stay as they are (no resampling), so fit the existing
+            # width x height grid to the transformed bounds. A transform from
+            # calculate_default_transform() is meant for a resampled grid of a
+            # different size and would not cover these bounds.
             layer._total_bounds = [
                 *transform_bounds(src_crs, dst_crs, *layer.total_bounds)
             ]
             layer.crs = crs
-            layer._transform = transform
+            layer._update_transform()
             if getattr(layer, "cells", None):
                 layer._sync_cell_xy()
 
