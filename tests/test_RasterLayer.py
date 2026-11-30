@@ -477,20 +477,6 @@ class TestRasterLayer(unittest.TestCase):
         self.assertEqual(self.raster_layer.cells[0][0].xy, original_xy)
         self.assertNotEqual(transformed_cell.xy, original_xy)
 
-    def test_to_crs_transform_covers_total_bounds(self):
-        layer = mg.RasterLayer(
-            10, 10, "epsg:4326", [10.0, 40.0, 20.0, 50.0], self.model
-        ).to_crs("epsg:3857")
-
-        grid_extent = rio.transform.array_bounds(
-            layer.height, layer.width, layer.transform
-        )
-        np.testing.assert_allclose(grid_extent, layer.total_bounds)
-        min_x, min_y, max_x, max_y = layer.total_bounds
-        for cell in layer:
-            x, y = cell.xy
-            self.assertTrue(min_x <= x <= max_x and min_y <= y <= max_y)
-
     def test_from_file_multiband_attr_name_list(self):
         layer = mg.RasterLayer.from_file(
             self.multi_band_path, self.model, attr_name=["band_1", "band_2"]

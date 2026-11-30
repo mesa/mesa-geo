@@ -1105,10 +1105,8 @@ class ImageLayer(RasterBase):
                     dst_crs=dst_crs,
                     resampling=Resampling.nearest,
                 )
-            # The pixels now sit on the reprojected grid, so its extent is the
-            # layer's bounds (array_bounds returns west, south, east, north).
             layer._total_bounds = [
-                *rio.transform.array_bounds(dst_height, dst_width, transform)
+                *transform_bounds(src_crs, dst_crs, *layer.total_bounds)
             ]
             layer._values = dst
             layer._height = layer._values.shape[1]
