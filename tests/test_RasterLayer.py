@@ -378,9 +378,9 @@ class TestRasterLayer(unittest.TestCase):
         )
 
     def test_getitem_out_of_range_int_with_slice_raises(self):
-        with self.assertRaises(IndexError):
+        with self.assertRaisesRegex(IndexError, "x index 2 out of range for width 2"):
             self.raster_layer[2, :]
-        with self.assertRaises(IndexError):
+        with self.assertRaisesRegex(IndexError, "y index -4 out of range for height 3"):
             self.raster_layer[:, -4]
 
     def test_getitem_full_slice(self):
