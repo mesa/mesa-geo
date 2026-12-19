@@ -54,6 +54,7 @@ def make_geospace_component(
     using a user-provided `agent_portrayal` function.
 
     For a raster Cell, the portrayal method should return a (r, g, b, a) tuple.
+    This is not used when ``raster_portrayal`` is given.
 
     For a GeoAgent, the portrayal method should return a dictionary.
         - For a Line or a Polygon, the available options can be found at: https://leafletjs.com/reference.html#path-option
@@ -104,8 +105,8 @@ def make_geospace_component(
     :param raster_portrayal: Controls which rasters are drawn, and how. Can be:
 
         - A list of :class:`~mesa_geo.visualization.RasterPortrayal` (recommended).
-          Only the listed layers and bands are drawn. Later items are drawn on
-          top of earlier ones. An ``ImageLayer`` is listed without a ``band``.
+          Only the listed rasters are drawn. Later items are drawn on top of
+          earlier ones. An ``ImageLayer`` is listed without a ``band``.
         - A callable ``(layer_name, band_name) -> RasterStyle | None``, called for
           every band of every ``RasterLayer``. Return ``None`` to skip a band.
           Layers and bands are drawn in the order they were added, and every
@@ -287,10 +288,9 @@ class _RasterRenderer:
             if style is None:  # an ImageLayer, which already holds its colours
                 overlays.append(self._overlay(layer))
                 continue
-            # get_band() is the live read: it reconstructs the array from
-            # cells so runtime mutations in model.step() are reflected.
-            # (_data is only a construction-time snapshot until PR #332 lands).
-            rgba = self._band_rgba(layer.get_band(band), style)
+            # get_band() reads the cells, so changes made in model.step() are
+            # drawn. _data misses changes made to cells until PR #332 lands.
+            rgba = self._band_rgba(layer.get_band(band), style, band)
             if rgba is not None:
                 image = ImageLayer(
                     values=rgba.transpose([2, 0, 1]),
@@ -325,7 +325,7 @@ class _RasterRenderer:
         }
 
     @staticmethod
-    def _band_rgba(data, style):
+    def _band_rgba(data, style, band):
         """Colour one band, or return None when there is nothing to draw."""
         # Mask NaN and infinite cells, so they cannot affect the limits.
         data = np.ma.masked_invalid(data)
@@ -342,7 +342,9 @@ class _RasterRenderer:
             vmax = data.max() if style.vmax is None else style.vmax
             if vmin > vmax:
                 raise ValueError(
-                    f"'vmin' ({vmin}) must be less than or equal to 'vmax' ({vmax})."
+                    f"Band {band!r}: 'vmin' ({vmin}) must be less than or equal to "
+                    f"'vmax' ({vmax}). A limit that is not set comes from the data, "
+                    "so set both."
                 )
             norm = colors.Normalize(vmin=vmin, vmax=vmax)
 
@@ -376,8 +378,7 @@ class _VectorRenderer:
         ``"none"`` and ``"transparent"`` are passed through: Leaflet treats
         ``fill: none`` and a fully transparent fill differently for hit-testing,
         so they are not interchangeable with ``#00000000``. This applies to the
-        GeoJSON path only; ipyleaflet's ``Color`` trait rejects the keywords, so
-        markers still resolve them to a transparent colour.
+        GeoJSON path only. Markers go through :meth:`_split_alpha`.
         """
         if value is None:
             return None
@@ -471,6 +472,7 @@ class MapModule:
     to generate a portrayal of a raster Cell or a GeoAgent.
 
     For a raster Cell, the portrayal method should return a (r, g, b, a) tuple.
+    This is not used when ``raster_portrayal`` is given.
 
     For a GeoAgent, the portrayal method should return a dictionary.
         - For a Line or a Polygon, the available options can be found at: https://leafletjs.com/reference.html#path-option
@@ -604,19 +606,30 @@ class MapModule:
             key: value for key, value in properties.items() if key != "marker_type"
         }
 
-        if "fillColor" in options and "fill_color" not in options:
-            options["fill_color"] = options.pop("fillColor")
+        # Only circles have colours. On the other markers, 'opacity' is the
+        # opacity of the whole icon, so it must not follow 'color'.
+        if marker in ("Circle", "CircleMarker"):
+            # A fillColor that Matplotlib cannot read stays ignored, not an error.
+            if "fill_color" not in options and colors.is_color_like(
+                options.get("fillColor")
+            ):
+                options["fill_color"] = options.pop("fillColor")
 
-        # ipyleaflet colours go through a traitlets Color trait, which rejected
-        # 8-digit hex before ipywidgets 8.1; carry alpha as an opacity instead.
-        for key, opacity_key in (("color", "opacity"), ("fill_color", "fill_opacity")):
-            if key in options:
-                color, alpha = _VectorRenderer._split_alpha(options[key])
-                options[key] = color
-                if alpha is not None and opacity_key not in options:
-                    options[opacity_key] = alpha
+            # ipyleaflet colours go through a traitlets Color trait, which rejected
+            # 8-digit hex before ipywidgets 8.1; carry alpha as an opacity instead.
+            for key, opacity_key in (
+                ("color", "opacity"),
+                ("fill_color", "fill_opacity"),
+            ):
+                if key in options:
+                    color, alpha = _VectorRenderer._split_alpha(options[key])
+                    options[key] = color
+                    if alpha is not None and opacity_key not in options:
+                        options[opacity_key] = alpha
 
-        if "marker_type" not in properties and "radius" not in options:
+        # Existing models set a radius without a marker_type, some of them as
+        # text, and rely on it being replaced.
+        if "marker_type" not in properties:
             options["radius"] = 5
 
         if marker == "Circle":

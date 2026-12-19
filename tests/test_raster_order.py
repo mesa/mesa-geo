@@ -82,7 +82,7 @@ def test_callable_keeps_the_order_layers_were_added(space):
 @pytest.mark.parametrize(
     ("entry", "error", "message"),
     [
-        ({"layer": "terain", "band": "water"}, KeyError, "terain"),
+        ({"layer": "hills", "band": "water"}, KeyError, "hills"),
         ({"layer": "terrain", "band": "watr"}, ValueError, "elevation"),
         ({"layer": "terrain"}, ValueError, "elevation"),
         ({"layer": "photo", "band": "red"}, ValueError, "image"),

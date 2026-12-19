@@ -8,6 +8,7 @@ styling, and legacy-path byte-identity.
 import base64
 import warnings
 from io import BytesIO
+from typing import ClassVar
 
 import geopandas as gpd
 import ipyleaflet
@@ -75,6 +76,11 @@ def _render_rasters(model, raster_portrayal):
     return result["layers"]["rasters"]
 
 
+def _flat(color):
+    """A style that draws every valid cell in one colour."""
+    return RasterStyle(cmap=matplotlib.colors.ListedColormap([color]))
+
+
 # ---- Tests ----
 
 
@@ -140,6 +146,20 @@ class TestVminZeroRespected:
         assert not np.array_equal(px_explicit, px_auto)
 
 
+class TestVmaxZeroRespected:
+    """vmax=0 is honoured rather than being treated as unset."""
+
+    def test_vmax_zero_not_autoranged(self):
+        model, _ = _make_model_with_raster(np.array([[-10.0, -5.0]]))
+
+        rasters = _render_rasters(model, lambda ln, bn: RasterStyle(vmin=-10, vmax=0))
+
+        decoded = _decode_data_url_to_rgba(rasters[0]["url"])
+        viridis = matplotlib.colormaps["viridis"]
+        expected = (viridis(np.array([[0.0, 0.5]])) * 255).astype(np.uint8)
+        np.testing.assert_array_equal(decoded, expected)
+
+
 class TestAutoRange:
     """vmin/vmax of None auto-range with nan-aware min/max."""
 
@@ -147,7 +167,7 @@ class TestAutoRange:
         data = np.array([[np.nan, 20], [40, 60]], dtype=float)
         model, _ = _make_model_with_raster(data, band_name="b")
 
-        style = RasterStyle(cmap="viridis", vmin=None, vmax=None, alpha=1.0)
+        style = RasterStyle(cmap="magma", vmin=None, vmax=None, alpha=1.0)
         rasters = _render_rasters(model, lambda ln, bn: style)
 
         assert len(rasters) == 1
@@ -155,7 +175,7 @@ class TestAutoRange:
 
         # Auto-range should be nanmin=20, nanmax=60
         norm = matplotlib.colors.Normalize(vmin=20, vmax=60)
-        cmap = matplotlib.colormaps["viridis"]
+        cmap = matplotlib.colormaps["magma"]
         expected = (cmap(norm(data)) * 255).astype(np.uint8)
         # NaN pixel should be alpha=0
         expected[0, 0, 3] = 0
@@ -177,6 +197,19 @@ class TestSingleColor:
         assert decoded[0].tolist() == [red, red]
         assert decoded[1, 1].tolist() == red
         assert decoded[1, 0, 3] == 0
+
+    def test_colormap_opacity_is_combined_with_alpha(self):
+        model, _ = _make_model_with_raster(np.array([[0.0, 1.0]]))
+        fade = matplotlib.colors.LinearSegmentedColormap.from_list(
+            "fade", [(1, 0, 0, 0), (1, 0, 0, 1)]
+        )
+
+        rasters = _render_rasters(
+            model, lambda ln, bn: RasterStyle(cmap=fade, alpha=0.5)
+        )
+
+        decoded = _decode_data_url_to_rgba(rasters[0]["url"])
+        assert decoded[0, :, 3].tolist() == [0, 127]
 
 
 class TestNanTransparency:
@@ -268,27 +301,18 @@ class TestLegacyPathUntouched:
 
 
 class TestBandZOrder:
-    """Band overlays follow _data insertion order."""
+    """With a callable, overlays follow the order in which bands were added."""
 
     def test_overlay_order_matches_insertion(self):
-        """Bands added as a, b, c must produce overlays in that order."""
-        model = mesa.Model()
-        model.space = mg.GeoSpace(crs="epsg:4326", warn_crs_conversion=False)
-        layer = RasterLayer(
-            2, 2, crs="epsg:4326", total_bounds=[0, 0, 1, 1], model=model
-        )
-        layer.set_band("alpha_band", np.array([[10, 20], [30, 40]], dtype=float))
-        layer.set_band("beta_band", np.array([[50, 60], [70, 80]], dtype=float))
-        model.space.add_layer(layer, name="ordered")
+        model, layer = _make_model_with_raster(np.ones((2, 2)), band_name="b")
+        layer.set_band("a", np.ones((2, 2)))
+        layer.set_band("c", np.ones((2, 2)))
+        color = {"a": "red", "b": "lime", "c": "blue"}
 
-        call_order = []
+        rasters = _render_rasters(model, lambda ln, bn: _flat(color[bn]))
 
-        def tracking_portrayal(layer_name, band_name):
-            call_order.append(band_name)
-            return RasterStyle(cmap="viridis", vmin=0, vmax=100)
-
-        _render_rasters(model, tracking_portrayal)
-        assert call_order == ["alpha_band", "beta_band"]
+        pixels = [_decode_data_url_to_rgba(r["url"])[0, 0].tolist() for r in rasters]
+        assert pixels == [[0, 255, 0, 255], [255, 0, 0, 255], [0, 0, 255, 255]]
 
 
 class TestAllNanBandSkipped:
@@ -603,6 +627,18 @@ class TestVectorColorNormalization:
         assert style["fillColor"] == "#ff7f0e"
         assert style["weight"] == 3
 
+    def test_polygon_fill_color_is_renamed_for_leaflet(self):
+        model = mesa.Model()
+        model.space = mg.GeoSpace(crs="epsg:4326")
+        creator = mg.AgentCreator(agent_class=mg.GeoAgent, model=model, crs="epsg:4326")
+        polygon = Polygon([(0, 0), (1, 0), (1, 1), (0, 0)])
+        model.space.add_agents([creator.create_agent(polygon)])
+
+        mm = MapModule(lambda _: {"fill_color": "tab:orange"}, xyz.OpenStreetMap.Mapnik)
+        out = mm.render(model)
+        style = out["agents"][0]["features"][0]["properties"]["style"]
+        assert style == {"fillColor": "#ff7f0e"}
+
     def test_none_and_css_keyword_preserved(self):
         model = mesa.Model()
         model.space = mg.GeoSpace(crs="epsg:4326")
@@ -647,7 +683,7 @@ class TestVminVmaxOrdering:
         data = np.array([[10.0, 20.0], [30.0, 40.0]])
         model, _ = _make_model_with_raster(data, band_name="val")
 
-        with pytest.raises(ValueError, match=r"'vmin' \(50\).*'vmax' \(40.0\)"):
+        with pytest.raises(ValueError, match=r"'val'.*'vmin' \(50\).*'vmax' \(40.0\)"):
             _render_rasters(model, lambda ln, bn: RasterStyle(vmin=50))
 
     def test_equal_bounds_still_render(self):
@@ -726,30 +762,50 @@ class TestNorm:
 class TestListPortrayal:
     """The list decides which rasters reach the map, and which one is on top."""
 
-    def test_overlays_follow_the_list_across_layers(self):
+    @staticmethod
+    def _model():
         model = mesa.Model()
         model.space = mg.GeoSpace(crs="epsg:4326", warn_crs_conversion=False)
+        bounds = [0, 10, 2, 13]
         for name in ("first", "second", "third"):
-            layer = RasterLayer(1, 1, "epsg:4326", [0, 0, 1, 1], model)
+            layer = RasterLayer(1, 1, "epsg:4326", bounds, model)
             layer.set_band("v", 1.0)
             model.space.add_layer(layer, name=name)
-        photo = ImageLayer(np.full((4, 1, 1), 255, np.uint8), "epsg:4326", [0, 0, 1, 1])
-        model.space.add_layer(photo, name="photo")
+        pixel = np.array([10, 20, 30, 255], np.uint8).reshape(4, 1, 1)
+        model.space.add_layer(ImageLayer(pixel, "epsg:4326", bounds), name="photo")
+        return model
 
-        def flat(color):
-            return RasterStyle(cmap=matplotlib.colors.ListedColormap([color]))
+    portrayal: ClassVar = [
+        RasterPortrayal(layer="photo"),
+        RasterPortrayal(layer="third", band="v", style=_flat("blue")),
+        RasterPortrayal(layer="first", band="v", style=_flat("red")),
+    ]
+    expected: ClassVar = [[10, 20, 30, 255], [0, 0, 255, 255], [255, 0, 0, 255]]
 
-        rasters = _render_rasters(
-            model,
-            [
-                RasterPortrayal(layer="photo"),
-                RasterPortrayal(layer="third", band="v", style=flat("blue")),
-                RasterPortrayal(layer="first", band="v", style=flat("red")),
-            ],
-        )
+    def test_overlays_follow_the_list_across_layers(self):
+        rasters = _render_rasters(self._model(), self.portrayal)
 
         pixels = [_decode_data_url_to_rgba(r["url"])[0, 0].tolist() for r in rasters]
-        assert pixels == [[255, 255, 255, 255], [0, 0, 255, 255], [255, 0, 0, 255]]
+        assert pixels == self.expected
+        assert [r["bounds"] for r in rasters] == [[[10, 0], [13, 2]]] * 3
+
+    def test_map_draws_rasters_in_list_order_below_agents(self):
+        model = self._model()
+        creator = mg.AgentCreator(agent_class=mg.GeoAgent, model=model, crs="epsg:4326")
+        model.space.add_agents([creator.create_agent(Point(1.0, 11.0))])
+        component = make_geospace_component(
+            lambda _: {"color": "red"}, raster_portrayal=self.portrayal
+        )
+
+        _, rc = solara.render(component(model), handle_error=False)
+        layers = rc.find(ipyleaflet.Map).widget.layers
+        rc.close()
+
+        overlays = [x for x in layers if isinstance(x, ipyleaflet.ImageOverlay)]
+        pixels = [_decode_data_url_to_rgba(x.url)[0, 0].tolist() for x in overlays]
+        assert pixels == self.expected
+        assert isinstance(layers[0], ipyleaflet.TileLayer)
+        assert isinstance(layers[-1], ipyleaflet.Circle)
 
 
 class TestMissingAgentPortrayalWarns:
@@ -970,7 +1026,7 @@ class TestMarkerOverridePoint:
 
 
 class TestCircleRadiusDefault:
-    """radius=5 is defaulted only when the caller named no marker type."""
+    """Without a marker type the radius is always 5, as before raster_portrayal."""
 
     @staticmethod
     def _render_marker(portrayal):
@@ -990,14 +1046,26 @@ class TestCircleRadiusDefault:
         marker = self._render_marker({"marker_type": "Circle", "color": "red"})
         assert marker.radius == ipyleaflet.Circle().radius
 
-    def test_explicit_radius_is_honoured(self):
-        assert self._render_marker({"radius": 12, "color": "red"}).radius == 12
-        assert (
-            self._render_marker(
-                {"marker_type": "Circle", "radius": 12, "color": "red"}
-            ).radius
-            == 12
-        )
+    @pytest.mark.parametrize("radius", [12, 2.5, "2", None])
+    def test_radius_without_marker_type_is_replaced(self, radius):
+        assert self._render_marker({"radius": radius, "color": "red"}).radius == 5
+
+    def test_radius_with_marker_type_is_used(self):
+        marker = self._render_marker({"marker_type": "Circle", "radius": 12})
+        assert marker.radius == 12
+
+    @pytest.mark.parametrize("fill", [(255, 0, 0), "Light Blue", "rgb(255 0 0 / 50%)"])
+    def test_unreadable_fillcolor_is_ignored(self, fill):
+        assert self._render_marker({"fillColor": fill}).fill_color is None
+
+    @pytest.mark.parametrize("color", ["none", "#ff000080"])
+    def test_color_does_not_change_icon_opacity(self, color):
+        for icon in (
+            {"marker_type": "Marker"},
+            {"marker_type": "AwesomeIcon", "name": "bus"},
+            {"marker_type": "Icon", "icon_url": "bus.png"},
+        ):
+            assert self._render_marker({**icon, "color": color}).opacity == 1.0
 
 
 class TestNoneAndTransparentPassthrough:
