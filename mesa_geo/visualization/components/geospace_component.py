@@ -1,3 +1,4 @@
+import copy
 import dataclasses
 import warnings
 from dataclasses import dataclass
@@ -9,12 +10,12 @@ import solara
 import xyzservices
 from folium.utilities import image_to_url
 from matplotlib import colormaps, colors
-from mesa.visualization.components import PropertyLayerStyle
 from mesa.visualization.utils import update_counter
 from shapely.geometry import Point, mapping
 
 from mesa_geo.raster_layers import ImageLayer, RasterBase, RasterLayer
 from mesa_geo.tile_layers import LeafletOption, RasterWebTile
+from mesa_geo.visualization.raster_portrayal import _ordered_portrayals
 
 # Module-level rather than per-instance: GeoSpaceLeaflet builds a fresh MapModule
 # on every render, so instance state would warn once per simulation step.
@@ -100,54 +101,50 @@ def make_geospace_component(
 
             xyz.MapBox(id="<insert map_ID here>", accessToken="my-private-ACCESS_TOKEN")
 
-    :param raster_portrayal: Controls how :class:`~mesa_geo.RasterLayer` bands
-        are styled. Can be:
+    :param raster_portrayal: Controls which rasters are drawn, and how. Can be:
 
-        - A single :class:`~mesa.visualization.components.PropertyLayerStyle`:
-          applied to every band of every ``RasterLayer``.
-        - A callable ``(layer_name, band_name) -> PropertyLayerStyle | None``:
-          return a style per band, or ``None`` to skip that band.
+        - A list of :class:`~mesa_geo.visualization.RasterPortrayal` (recommended).
+          Only the listed layers and bands are drawn. Later items are drawn on
+          top of earlier ones. An ``ImageLayer`` is listed without a ``band``.
+        - A callable ``(layer_name, band_name) -> RasterStyle | None``, called for
+          every band of every ``RasterLayer``. Return ``None`` to skip a band.
+          Layers and bands are drawn in the order they were added, and every
+          ``ImageLayer`` is drawn.
 
+        See :class:`~mesa_geo.visualization.RasterStyle` for the styling options.
         When omitted (the default), the legacy ``agent_portrayal`` path is used
         for raster rendering (``to_image`` with the Cell RGBA callback).
 
-        ``PropertyLayerStyle`` fields:
-
-        - ``colormap``: A matplotlib colormap name, ``Colormap`` object, or list
-          of colors for ``LinearSegmentedColormap.from_list``.
-        - ``color``: A single matplotlib-parseable color for uniform fill with
-          alpha ramp.
-        - ``vmin`` / ``vmax``: Explicit normalization bounds. If omitted, the
-          band's finite min/max are used.
-        - ``alpha``: Overlay opacity (default ``0.8``).
-
-        ``PropertyLayerStyle.colorbar`` is currently ignored by the Leaflet
-        renderer. Colorbar support is planned in a follow-up.
-
         .. code-block:: python
 
-            from mesa.visualization.components import PropertyLayerStyle
-            from mesa_geo.visualization import make_geospace_component
-
-            # Single style applied to all bands
-            raster_style = PropertyLayerStyle(colormap="viridis")
-            component = make_geospace_component(
-                agent_portrayal,
-                raster_portrayal=raster_style,
+            from mesa_geo.visualization import (
+                RasterPortrayal,
+                RasterStyle,
+                make_geospace_component,
             )
 
-            # Per-band callable
+            component = make_geospace_component(
+                agent_portrayal,
+                raster_portrayal=[
+                    RasterPortrayal(
+                        layer="terrain",
+                        band="elevation",
+                        style=RasterStyle(cmap="terrain", vmin=0, vmax=3000),
+                    ),
+                    # Drawn on top of the elevation
+                    RasterPortrayal(
+                        layer="terrain",
+                        band="water",
+                        style=RasterStyle(cmap="Blues", alpha=0.5),
+                    ),
+                ],
+            )
+
+            # Or a callable, when styles have to be chosen at runtime
             def raster_portrayal(layer_name, band_name):
                 if band_name == "elevation":
-                    return PropertyLayerStyle(colormap="terrain", vmin=0, vmax=3000)
-                if band_name == "slope":
-                    return PropertyLayerStyle(colormap="Reds")
+                    return RasterStyle(cmap="terrain", vmin=0, vmax=3000)
                 return None  # skip other bands
-
-            component = make_geospace_component(
-                agent_portrayal,
-                raster_portrayal=raster_portrayal,
-            )
 
     :param **kwargs: Extra keyword arguments forwarded to :class:`ipyleaflet.Map`
         (e.g., ``zoom=``, ``scroll_wheel_zoom=``). The available options can be found
@@ -265,7 +262,7 @@ class LeafletViz:
 
 
 class _RasterRenderer:
-    """Internal renderer for raster layers (both vectorized PropertyLayerStyle and legacy to_image).
+    """Internal renderer for raster layers.
 
     Separated from MapModule so that a future GeoSpaceRenderer extraction is
     mechanical: move the class out, wire it up, done.
@@ -276,145 +273,84 @@ class _RasterRenderer:
         self.legacy_portrayal = legacy_portrayal
         self._crs = crs
 
-    def render_layer(self, layer, layer_name=None):
-        """Return the image overlays for a single raster layer."""
+    def render(self, space):
+        """Return the image overlays for *space*, from bottom to top."""
         if self.raster_portrayal is None:
-            if isinstance(layer, RasterLayer):
-                if self.legacy_portrayal is None:
-                    raise ValueError(
-                        "Cannot render RasterLayer: neither 'raster_portrayal' nor 'agent_portrayal' was provided."
-                    )
-                layer = layer.to_image(colormap=self.legacy_portrayal)
-            layer_to_render = layer.to_crs(self._crs)
             return [
-                {
-                    "url": image_to_url(layer_to_render.values.transpose([1, 2, 0])),
-                    "bounds": self._bounds(layer_to_render),
-                }
+                self._overlay(self._legacy_image(layer))
+                for layer in space.layers
+                if isinstance(layer, RasterBase)
             ]
 
-        if not isinstance(layer, RasterLayer):
-            layer_to_render = layer.to_crs(self._crs)
-            return [
-                {
-                    "url": image_to_url(layer_to_render.values.transpose([1, 2, 0])),
-                    "bounds": self._bounds(layer_to_render),
-                }
-            ]
-
-        return self._render_bands(layer, layer_name)
-
-    def _get_style(self, layer_name, band_name):
-        if callable(self.raster_portrayal):
-            style = self.raster_portrayal(layer_name, band_name)
-        elif isinstance(self.raster_portrayal, PropertyLayerStyle):
-            style = self.raster_portrayal
-        else:
-            raise TypeError(
-                f"'raster_portrayal' must be a callable (layer_name, band_name) -> PropertyLayerStyle | None "
-                f"or a PropertyLayerStyle instance, got {type(self.raster_portrayal).__name__}."
-            )
-
-        if style is not None and not isinstance(style, PropertyLayerStyle):
-            raise TypeError(
-                f"Portrayal for band {band_name!r} of layer {layer_name!r} must be a PropertyLayerStyle or None, "
-                f"got {type(style).__name__}."
-            )
-        if style is None:
-            return None, None
-        if style.colormap is None:
-            return style, None
-        return style, self._resolve_colormap(style.colormap, layer_name, band_name)
-
-    @staticmethod
-    def _resolve_colormap(colormap, layer_name, band_name):
-        """Return *colormap* as a :class:`matplotlib.colors.Colormap`.
-
-        Accepts a registered colormap name, a ``Colormap`` instance, or a
-        non-empty sequence of colors. Raises :class:`TypeError` otherwise.
-        """
-        if isinstance(colormap, colors.Colormap):
-            return colormap
-        if isinstance(colormap, str) and colormap:
-            return colormaps[colormap]
-        if isinstance(colormap, (list, tuple)) and len(colormap):
-            return colors.LinearSegmentedColormap.from_list("custom_cmap", colormap)
-        raise TypeError(
-            f"Invalid 'colormap' for band {band_name!r} of layer {layer_name!r}: {colormap!r}. "
-            f"Expected a registered colormap name, a matplotlib Colormap instance, "
-            f"or a non-empty sequence of colors."
-        )
-
-    def _render_bands(self, layer, layer_name):
         overlays = []
-        # _data is a dict, so band order is insertion order; _attributes is a
-        # set and would give an arbitrary z-order.
-        for band_name in layer._data:
-            style, cmap = self._get_style(layer_name, band_name)
-            if style is None:
+        for layer, band, style in _ordered_portrayals(space, self.raster_portrayal):
+            if style is None:  # an ImageLayer, which already holds its colours
+                overlays.append(self._overlay(layer))
                 continue
-
             # get_band() is the live read: it reconstructs the array from
             # cells so runtime mutations in model.step() are reflected.
             # (_data is only a construction-time snapshot until PR #332 lands).
-            data = layer.get_band(band_name)
-            rgba = self._band_rgba(data, style, cmap)
-            if rgba is None:
-                continue
-
-            layer_to_render = ImageLayer(
-                values=rgba.transpose([2, 0, 1]),
-                crs=layer.crs,
-                total_bounds=layer.total_bounds,
-            ).to_crs(self._crs)
-            values = layer_to_render.values.transpose([1, 2, 0])
-            overlays.append(
-                {
-                    "url": image_to_url((np.clip(values, 0, 1) * 255).astype(np.uint8)),
-                    "bounds": self._bounds(layer_to_render),
-                }
-            )
+            rgba = self._band_rgba(layer.get_band(band), style)
+            if rgba is not None:
+                image = ImageLayer(
+                    values=rgba.transpose([2, 0, 1]),
+                    crs=layer.crs,
+                    total_bounds=layer.total_bounds,
+                )
+                overlays.append(self._overlay(image, to_uint8=True))
         return overlays
 
-    @staticmethod
-    def _band_rgba(data, style, cmap=None):
-        """Colour one band, or return None when there is nothing to draw."""
-        if np.all(np.isnan(data)):
-            return None
-
-        # Deliberate divergence from core: use `is not None` rather than a truthiness
-        # check (core's `if portrayal.vmin`), so that `vmin=0` is preserved and not auto-ranged.
-        vmin = style.vmin if style.vmin is not None else np.nanmin(data)
-        vmax = style.vmax if style.vmax is not None else np.nanmax(data)
-        if not np.isfinite(vmin) or not np.isfinite(vmax):
-            return None
-        if vmin > vmax:
+    def _legacy_image(self, layer):
+        """Colour a RasterLayer cell by cell with the ``agent_portrayal`` function."""
+        if not isinstance(layer, RasterLayer):
+            return layer
+        if self.legacy_portrayal is None:
             raise ValueError(
-                f"'vmin' ({vmin}) must be less than or equal to 'vmax' ({vmax})."
+                "Cannot render RasterLayer: neither 'raster_portrayal' nor 'agent_portrayal' was provided."
             )
+        return layer.to_image(colormap=self.legacy_portrayal)
 
-        norm = colors.Normalize(vmin=vmin, vmax=vmax)
-        if cmap is not None:
-            rgba = cmap(norm(data))
-            rgba[..., 3] *= style.alpha
-        else:
-            red, green, blue, alpha = colors.to_rgba(style.color)
-            rgba = np.zeros((*data.shape, 4))
-            rgba[..., :3] = (red, green, blue)
-            # When vmin == vmax, the alpha ramp is meaningless, so use full alpha
-            ramp = np.ones_like(data, dtype=float) if vmin == vmax else norm(data)
-            rgba[..., 3] = alpha * ramp * style.alpha
-
-        rgba[np.isnan(data), 3] = 0.0
-        return np.clip(rgba, 0, 1)
+    def _overlay(self, image, to_uint8=False):
+        """Reproject an ImageLayer and encode it for Leaflet."""
+        image = image.to_crs(self._crs)
+        values = image.values.transpose([1, 2, 0])
+        if to_uint8:
+            # Must come after to_crs, which returns floats.
+            values = (np.clip(values, 0, 1) * 255).astype(np.uint8)
+        min_x, min_y, max_x, max_y = image.total_bounds
+        return {
+            "url": image_to_url(values),
+            # longlat [min_x, min_y, max_x, max_y] to latlong [[min_y, min_x], [max_y, max_x]]
+            "bounds": [[min_y, min_x], [max_y, max_x]],
+        }
 
     @staticmethod
-    def _bounds(layer):
-        # longlat [min_x, min_y, max_x, max_y] to latlong [[min_y, min_x], [max_y, max_x]]
-        return [
-            [layer.total_bounds[1], layer.total_bounds[0]],
-            [layer.total_bounds[3], layer.total_bounds[2]],
-        ]
+    def _band_rgba(data, style):
+        """Colour one band, or return None when there is nothing to draw."""
+        # Mask NaN and infinite cells, so they cannot affect the limits.
+        data = np.ma.masked_invalid(data)
+        if data.count() == 0:
+            return None
+
+        if style.norm is not None:
+            # A norm without limits fills them in on first use. Work on a copy,
+            # or the first step's limits would be used for the whole run.
+            norm = copy.copy(style.norm)
+        else:
+            # `is None` rather than truthiness, so that a limit of 0 is kept.
+            vmin = data.min() if style.vmin is None else style.vmin
+            vmax = data.max() if style.vmax is None else style.vmax
+            if vmin > vmax:
+                raise ValueError(
+                    f"'vmin' ({vmin}) must be less than or equal to 'vmax' ({vmax})."
+                )
+            norm = colors.Normalize(vmin=vmin, vmax=vmax)
+
+        cmap = colormaps[style.cmap] if isinstance(style.cmap, str) else style.cmap
+        rgba = cmap(norm(data))
+        rgba[..., 3] *= style.alpha
+        rgba[np.ma.getmaskarray(data), 3] = 0.0
+        return np.clip(rgba, 0, 1)
 
 
 class _VectorRenderer:
@@ -588,9 +524,8 @@ class MapModule:
 
                 xyz.MapBox(id="<insert map_ID here>", accessToken="my-private-ACCESS_TOKEN")
 
-        :param raster_portrayal: A :class:`~mesa.visualization.components.PropertyLayerStyle`
-            or a callable ``(layer_name, band_name) -> PropertyLayerStyle | None``
-            controlling how :class:`~mesa_geo.RasterLayer` bands are colormapped.
+        :param raster_portrayal: A list of :class:`~mesa_geo.visualization.RasterPortrayal`,
+            or a callable ``(layer_name, band_name) -> RasterStyle | None``.
             When omitted, the legacy ``portrayal_method`` Cell RGBA path is used.
             See :func:`make_geospace_component` for full details and examples.
         """
@@ -620,14 +555,15 @@ class MapModule:
         }
 
     def _render_layers(self, model):
-        layers = {"rasters": [], "vectors": [], "total_bounds": []}
-        for layer_name, layer in model.space._layers.items():
-            if isinstance(layer, RasterBase):
-                layers["rasters"].extend(
-                    self.raster_renderer.render_layer(layer, layer_name)
-                )
-            elif isinstance(layer, gpd.GeoDataFrame):
-                layers["vectors"].append(self.vector_renderer.render_layer(layer))
+        layers = {
+            "rasters": self.raster_renderer.render(model.space),
+            "vectors": [
+                self.vector_renderer.render_layer(layer)
+                for layer in model.space.layers
+                if isinstance(layer, gpd.GeoDataFrame)
+            ],
+            "total_bounds": [],
+        }
         # longlat [min_x, min_y, max_x, max_y] to latlong [min_y, min_x, max_y, max_x]
         if model.space.total_bounds is not None:
             transformed_xx, transformed_yy = model.space.transformer.transform(

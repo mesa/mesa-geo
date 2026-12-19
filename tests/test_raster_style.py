@@ -24,6 +24,17 @@ def test_vmin_above_vmax_raises():
         RasterStyle(vmin=10, vmax=0)
 
 
+def test_unknown_colormap_name_raises():
+    with pytest.raises(ValueError, match="virdis"):
+        RasterStyle(cmap="virdis")
+
+
+@pytest.mark.parametrize("cmap", [None, 5, ["red", "blue"]])
+def test_wrong_colormap_type_raises(cmap):
+    with pytest.raises(TypeError, match="cmap"):
+        RasterStyle(cmap=cmap)
+
+
 def test_portrayals_do_not_share_a_default_style():
     first = RasterPortrayal(layer="terrain", band="elevation")
     second = RasterPortrayal(layer="terrain", band="water")

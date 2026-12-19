@@ -1,8 +1,8 @@
 """Tests for the vectorized raster portrayal path.
 
 Covers pixel-exact correctness, vmin/vmax handling, NaN transparency,
-callable/bare-style dispatch, band z-order, multi-layer selective styling,
-and legacy-path byte-identity.
+list and callable portrayals, drawing order, norms, multi-layer selective
+styling, and legacy-path byte-identity.
 """
 
 import base64
@@ -18,7 +18,6 @@ import numpy as np
 import pytest
 import solara
 import xyzservices.providers as xyz
-from mesa.visualization.components import PropertyLayerStyle
 from mesa.visualization.solara_viz import SolaraViz
 from PIL import Image
 from shapely.geometry import Point, Polygon
@@ -27,7 +26,11 @@ import mesa_geo as mg
 import mesa_geo.visualization as mgv
 import mesa_geo.visualization.components.geospace_component as gc
 from mesa_geo.raster_layers import ImageLayer, RasterLayer
-from mesa_geo.visualization import make_geospace_component
+from mesa_geo.visualization import (
+    RasterPortrayal,
+    RasterStyle,
+    make_geospace_component,
+)
 from mesa_geo.visualization.components.geospace_component import MapModule
 
 # ---- Helpers ----
@@ -76,7 +79,7 @@ def _render_rasters(model, raster_portrayal):
 
 
 class TestPixelExactColormap:
-    """Asymmetric raster, colormap="viridis", vmin=0, vmax=100."""
+    """Asymmetric raster, cmap="viridis", vmin=0, vmax=100."""
 
     def test_viridis_pixel_exact(self):
         # Asymmetric: 3 rows by 5 cols, distinct values
@@ -90,7 +93,7 @@ class TestPixelExactColormap:
         )
 
         model, _ = _make_model_with_raster(data, band_name="elev")
-        style = PropertyLayerStyle(colormap="viridis", vmin=0, vmax=100, alpha=1.0)
+        style = RasterStyle(cmap="viridis", vmin=0, vmax=100, alpha=1.0)
         rasters = _render_rasters(model, lambda ln, bn: style)
 
         assert len(rasters) == 1
@@ -104,16 +107,16 @@ class TestPixelExactColormap:
         # The CRS is epsg:4326 -> epsg:4326, so the transform is identity.
         np.testing.assert_array_equal(decoded, expected)
 
-    def test_bare_style_default_alpha(self):
-        """PropertyLayerStyle defaults alpha=0.8, rendered output should reflect it."""
+    def test_alpha_sets_the_opacity(self):
         data = np.array([[10, 20], [30, 40]], dtype=float)
         model, _ = _make_model_with_raster(data, band_name="elev")
-        style = PropertyLayerStyle(colormap="viridis")
-        rasters = _render_rasters(model, style)
 
-        assert len(rasters) == 1
-        decoded = _decode_data_url_to_rgba(rasters[0]["url"])
-        assert decoded[0, 0, 3] == int(0.8 * 255)
+        def alpha_of(style):
+            rasters = _render_rasters(model, lambda ln, bn: style)
+            return _decode_data_url_to_rgba(rasters[0]["url"])[0, 0, 3]
+
+        assert alpha_of(RasterStyle()) == 255
+        assert alpha_of(RasterStyle(alpha=0.5)) == int(0.5 * 255)
 
 
 class TestVminZeroRespected:
@@ -123,8 +126,8 @@ class TestVminZeroRespected:
         data = np.array([[50, 100], [75, 25]], dtype=float)
         model, _ = _make_model_with_raster(data, band_name="b")
 
-        style_explicit = PropertyLayerStyle(colormap="viridis", vmin=0, vmax=100)
-        style_auto = PropertyLayerStyle(colormap="viridis", vmin=None, vmax=None)
+        style_explicit = RasterStyle(cmap="viridis", vmin=0, vmax=100)
+        style_auto = RasterStyle(cmap="viridis", vmin=None, vmax=None)
 
         rasters_explicit = _render_rasters(model, lambda ln, bn: style_explicit)
         rasters_auto = _render_rasters(model, lambda ln, bn: style_auto)
@@ -144,7 +147,7 @@ class TestAutoRange:
         data = np.array([[np.nan, 20], [40, 60]], dtype=float)
         model, _ = _make_model_with_raster(data, band_name="b")
 
-        style = PropertyLayerStyle(colormap="viridis", vmin=None, vmax=None, alpha=1.0)
+        style = RasterStyle(cmap="viridis", vmin=None, vmax=None, alpha=1.0)
         rasters = _render_rasters(model, lambda ln, bn: style)
 
         assert len(rasters) == 1
@@ -159,27 +162,21 @@ class TestAutoRange:
         np.testing.assert_array_equal(decoded, expected)
 
 
-class TestUniformColor:
-    """A uniform color= style produces a constant RGBA."""
+class TestSingleColor:
+    """A one-colour ListedColormap draws every valid cell in that colour."""
 
-    def test_uniform_red(self):
-        data = np.array([[50, 100], [0.1, 75]], dtype=float)
+    def test_flat_red_with_transparent_nan(self):
+        data = np.array([[50, 100], [np.nan, 75]], dtype=float)
         model, _ = _make_model_with_raster(data, band_name="b")
 
-        style = PropertyLayerStyle(color="red", alpha=1.0, vmin=0, vmax=100)
+        style = RasterStyle(cmap=matplotlib.colors.ListedColormap(["red"]))
         rasters = _render_rasters(model, lambda ln, bn: style)
 
-        assert len(rasters) == 1
         decoded = _decode_data_url_to_rgba(rasters[0]["url"])
-
-        red_rgba = matplotlib.colors.to_rgba("red")
-        # RGB channels should all be (255, 0, 0)
-        assert np.all(decoded[..., 0] == int(red_rgba[0] * 255))
-        assert np.all(decoded[..., 1] == int(red_rgba[1] * 255))
-        assert np.all(decoded[..., 2] == int(red_rgba[2] * 255))
-        # Alpha should be proportional to normalized data value
-        # data=100 -> norm=1.0 -> alpha=255; data=0.1 -> norm~0.001 -> alpha~0
-        assert decoded[0, 1, 3] == 255  # data=100, fully opaque
+        red = [255, 0, 0, 255]
+        assert decoded[0].tolist() == [red, red]
+        assert decoded[1, 1].tolist() == red
+        assert decoded[1, 0, 3] == 0
 
 
 class TestNanTransparency:
@@ -189,7 +186,7 @@ class TestNanTransparency:
         data = np.array([[np.nan, 50], [25, 75]], dtype=float)
         model, _ = _make_model_with_raster(data, band_name="b")
 
-        style = PropertyLayerStyle(colormap="viridis", vmin=0, vmax=100)
+        style = RasterStyle(cmap="viridis", vmin=0, vmax=100)
         rasters = _render_rasters(model, lambda ln, bn: style)
 
         decoded = _decode_data_url_to_rgba(rasters[0]["url"])
@@ -207,25 +204,11 @@ class TestCallableReturnsNone:
         def selective(layer_name, band_name):
             if band_name == "hidden":
                 return None
-            return PropertyLayerStyle(colormap="viridis", vmin=0, vmax=100)
+            return RasterStyle(cmap="viridis", vmin=0, vmax=100)
 
         rasters = _render_rasters(model, selective)
         # Only 'visible' should produce an overlay
         assert len(rasters) == 1
-
-
-class TestBareStyleAllBands:
-    """A bare style object applies to every band."""
-
-    def test_bare_style_covers_all(self):
-        data1 = np.array([[10, 20], [30, 40]], dtype=float)
-        data2 = np.array([[50, 60], [70, 80]], dtype=float)
-        model, layer = _make_model_with_raster(data1, band_name="a")
-        layer.set_band("b", data2)
-
-        style = PropertyLayerStyle(colormap="viridis", vmin=0, vmax=100)
-        rasters = _render_rasters(model, style)
-        assert len(rasters) == 2
 
 
 class TestSelectiveMultiLayer:
@@ -249,7 +232,7 @@ class TestSelectiveMultiLayer:
 
         def portrayal(layer_name, band_name):
             if layer_name == "styled":
-                return PropertyLayerStyle(colormap="viridis", vmin=0, vmax=100)
+                return RasterStyle(cmap="viridis", vmin=0, vmax=100)
             return None
 
         rasters = _render_rasters(model, portrayal)
@@ -302,7 +285,7 @@ class TestBandZOrder:
 
         def tracking_portrayal(layer_name, band_name):
             call_order.append(band_name)
-            return PropertyLayerStyle(colormap="viridis", vmin=0, vmax=100)
+            return RasterStyle(cmap="viridis", vmin=0, vmax=100)
 
         _render_rasters(model, tracking_portrayal)
         assert call_order == ["alpha_band", "beta_band"]
@@ -315,7 +298,7 @@ class TestAllNanBandSkipped:
         data = np.full((3, 3), np.nan)
         model, _ = _make_model_with_raster(data, band_name="nan_band")
 
-        style = PropertyLayerStyle(colormap="viridis")
+        style = RasterStyle(cmap="viridis")
         rasters = _render_rasters(model, lambda ln, bn: style)
         assert len(rasters) == 0
 
@@ -327,7 +310,7 @@ class TestConstantBandRendered:
         data = np.full((3, 3), 42.0)
         model, _ = _make_model_with_raster(data, band_name="const_band")
 
-        style = PropertyLayerStyle(colormap="viridis", alpha=1.0)
+        style = RasterStyle(cmap="viridis", alpha=1.0)
         rasters = _render_rasters(model, lambda ln, bn: style)
         assert len(rasters) == 1
         decoded = _decode_data_url_to_rgba(rasters[0]["url"])
@@ -340,57 +323,6 @@ class TestConstantBandRendered:
         cmap = matplotlib.colormaps["viridis"]
         expected = (cmap(norm(data)) * 255).astype(np.uint8)
         np.testing.assert_array_equal(decoded, expected)
-
-    def test_constant_value_renders_color_path(self):
-        data = np.full((3, 3), 42.0)
-        model, _ = _make_model_with_raster(data, band_name="const_color_band")
-
-        style = PropertyLayerStyle(color="red", alpha=1.0)
-        rasters = _render_rasters(model, lambda ln, bn: style)
-        assert len(rasters) == 1
-        decoded = _decode_data_url_to_rgba(rasters[0]["url"])
-
-        # In the color path with vmin == vmax, the band must render visibly
-        # with full alpha rather than being transparent (alpha=255).
-        red_rgba = matplotlib.colors.to_rgba("red")
-        assert np.all(decoded[..., 0] == int(red_rgba[0] * 255))
-        assert np.all(decoded[..., 1] == int(red_rgba[1] * 255))
-        assert np.all(decoded[..., 2] == int(red_rgba[2] * 255))
-        assert np.all(decoded[..., 3] == 255)
-
-
-class TestPortrayalValidation:
-    """Non-callable / invalid raster_portrayal raises TypeError."""
-
-    def test_dict_portrayal_raises_type_error(self):
-        data = np.array([[10, 20], [30, 40]], dtype=float)
-        model, _ = _make_model_with_raster(data, band_name="a")
-
-        with pytest.raises(
-            TypeError,
-            match=r"'raster_portrayal' must be a callable.*or a PropertyLayerStyle instance",
-        ):
-            _render_rasters(model, {"colormap": "viridis"})
-
-    def test_callable_returning_dict_raises_type_error(self):
-        data = np.array([[10, 20], [30, 40]], dtype=float)
-        model, _ = _make_model_with_raster(data, band_name="a")
-
-        with pytest.raises(
-            TypeError,
-            match=r"Portrayal for band 'a' .* must be a PropertyLayerStyle or None",
-        ):
-            _render_rasters(model, lambda ln, bn: {"colormap": "viridis"})
-
-    def test_property_layer_style_mutually_exclusive(self):
-        with pytest.raises(
-            ValueError, match="Specify either 'color' or 'colormap', not both"
-        ):
-            PropertyLayerStyle(color="red", colormap="viridis")
-
-    def test_property_layer_style_requires_at_least_one(self):
-        with pytest.raises(ValueError, match="Specify one of 'color' or 'colormap'"):
-            PropertyLayerStyle()
 
 
 class TestAgentPortrayalNoneGuard:
@@ -501,7 +433,7 @@ class TestRenderByteIdentitySnapshot:
         mm = MapModule(
             portrayal_method=agent_p,
             tiles=xyz.OpenStreetMap.Mapnik,
-            raster_portrayal=PropertyLayerStyle(colormap="viridis"),
+            raster_portrayal=[RasterPortrayal(layer="grid", band="attribute_0")],
         )
         out = mm.render(fixture_model)
 
@@ -510,7 +442,6 @@ class TestRenderByteIdentitySnapshot:
         norm = matplotlib.colors.Normalize(vmin=10, vmax=40)
         cmap = matplotlib.colormaps["viridis"]
         expected_rgba = (cmap(norm(data)) * 255).astype(np.uint8)
-        expected_rgba[..., 3] = int(0.8 * 255)  # default alpha is 0.8
         np.testing.assert_array_equal(decoded, expected_rgba)
         assert out["layers"]["rasters"][0]["bounds"] == [[0.0, 0.0], [2.0, 2.0]]
         assert out["layers"]["total_bounds"] == [[0.0, 0.0], [2.0, 2.0]]
@@ -532,11 +463,11 @@ class TestLiveCellAttributeMutation:
     def test_cell_attribute_mutation_reflected(self):
         data = np.array([[10.0, 20.0], [30.0, 40.0]])
         model, layer = _make_model_with_raster(data, band_name="elevation")
-        style = PropertyLayerStyle(colormap="viridis", vmin=0, vmax=100)
+        style = RasterStyle(cmap="viridis", vmin=0, vmax=100)
         mm = MapModule(
             portrayal_method=lambda _: {},
             tiles=xyz.OpenStreetMap.Mapnik,
-            raster_portrayal=style,
+            raster_portrayal=lambda ln, bn: style,
         )
 
         out1 = mm.render(model)
@@ -552,53 +483,7 @@ class TestLiveCellAttributeMutation:
         cmap = matplotlib.colormaps["viridis"]
         norm = matplotlib.colors.Normalize(vmin=0, vmax=100)
         expected_pixel = (np.array(cmap(norm(99.0))) * 255).astype(np.uint8)
-        expected_pixel[3] = int(0.8 * 255)
         np.testing.assert_array_equal(decoded2[0, 0], expected_pixel)
-
-
-class TestCustomAndListColormaps:
-    """Support list of colors, RGB sequences, and unregistered Colormap objects."""
-
-    def test_list_of_colors_raster(self):
-        data = np.array([[10.0, 20.0], [30.0, 40.0]])
-        model, _ = _make_model_with_raster(data, band_name="val")
-        style = PropertyLayerStyle(colormap=["#ff0000", "#0000ff"], vmin=0, vmax=100)
-        mm = MapModule(
-            portrayal_method=lambda _: {},
-            tiles=xyz.OpenStreetMap.Mapnik,
-            raster_portrayal=style,
-        )
-        out = mm.render(model)
-        assert len(out["layers"]["rasters"]) == 1
-
-    def test_list_of_rgb_sequences_raster(self):
-        data = np.array([[10.0, 20.0], [30.0, 40.0]])
-        model, _ = _make_model_with_raster(data, band_name="val")
-        style = PropertyLayerStyle(
-            colormap=[[1.0, 0.0, 0.0], [0.0, 0.0, 1.0]], vmin=0, vmax=100
-        )
-        mm = MapModule(
-            portrayal_method=lambda _: {},
-            tiles=xyz.OpenStreetMap.Mapnik,
-            raster_portrayal=style,
-        )
-        out = mm.render(model)
-        assert len(out["layers"]["rasters"]) == 1
-
-    def test_unregistered_colormap_object(self):
-        data = np.array([[10.0, 20.0], [30.0, 40.0]])
-        model, _ = _make_model_with_raster(data, band_name="val")
-        custom_cmap = matplotlib.colors.LinearSegmentedColormap.from_list(
-            "unregistered_test_cmap", ["green", "yellow"]
-        )
-        style = PropertyLayerStyle(colormap=custom_cmap, vmin=0, vmax=100)
-        mm = MapModule(
-            portrayal_method=lambda _: {},
-            tiles=xyz.OpenStreetMap.Mapnik,
-            raster_portrayal=style,
-        )
-        out = mm.render(model)
-        assert len(out["layers"]["rasters"]) == 1
 
 
 class TestPortrayalDictNotMutated:
@@ -738,41 +623,8 @@ class TestVectorColorNormalization:
         assert style["fillColor"] == "transparent"
 
 
-class TestColormapResolution:
-    """Colormap values are resolved to a Colormap where the style is validated."""
-
-    def test_tuple_renders_identically_to_list(self):
-        data = np.array([[10.0, 20.0], [30.0, 40.0]])
-        model_list, _ = _make_model_with_raster(data, band_name="val")
-        model_tuple, _ = _make_model_with_raster(data, band_name="val")
-
-        as_list = _render_rasters(
-            model_list,
-            PropertyLayerStyle(colormap=["#ff0000", "#0000ff"], vmin=0, vmax=100),
-        )
-        as_tuple = _render_rasters(
-            model_tuple,
-            PropertyLayerStyle(colormap=("#ff0000", "#0000ff"), vmin=0, vmax=100),
-        )
-        assert as_list[0]["url"] == as_tuple[0]["url"]
-
-    @pytest.mark.parametrize("colormap", [[], (), ""])
-    def test_empty_colormap_raises_type_error(self, colormap):
-        data = np.array([[10.0, 20.0], [30.0, 40.0]])
-        model, _ = _make_model_with_raster(data, band_name="val")
-        style = PropertyLayerStyle(colormap=colormap, vmin=0, vmax=100)
-
-        with pytest.raises(TypeError, match="non-empty sequence of colors"):
-            _render_rasters(model, style)
-
-    @pytest.mark.parametrize("colormap", [5, {"a": 1}])
-    def test_unrecognised_colormap_raises_type_error(self, colormap):
-        data = np.array([[10.0, 20.0], [30.0, 40.0]])
-        model, _ = _make_model_with_raster(data, band_name="val")
-        style = PropertyLayerStyle(colormap=colormap, vmin=0, vmax=100)
-
-        with pytest.raises(TypeError, match="Invalid 'colormap' for band 'val'"):
-            _render_rasters(model, style)
+class TestColormapObject:
+    """A Colormap object works without being registered with Matplotlib."""
 
     def test_unregistered_colormap_instance_renders(self):
         data = np.array([[10.0, 20.0], [30.0, 40.0]])
@@ -780,35 +632,124 @@ class TestColormapResolution:
         cmap = matplotlib.colors.LinearSegmentedColormap.from_list(
             "unregistered", ["red", "blue"]
         )
+        style = RasterStyle(cmap=cmap, vmin=0, vmax=100)
 
-        rasters = _render_rasters(
-            model, PropertyLayerStyle(colormap=cmap, vmin=0, vmax=100)
-        )
+        rasters = _render_rasters(model, lambda ln, bn: style)
         decoded = _decode_data_url_to_rgba(rasters[0]["url"])
         expected = (np.array(cmap(0.1)) * 255).astype(np.uint8)
-        assert decoded[0, 0, 0] == expected[0]
-        assert decoded[0, 0, 2] == expected[2]
+        np.testing.assert_array_equal(decoded[0, 0], expected)
 
 
 class TestVminVmaxOrdering:
     """Inverted normalization bounds fail loudly instead of blanking the map."""
 
-    def test_vmin_greater_than_vmax_raises(self):
+    def test_vmin_above_the_data_raises(self):
         data = np.array([[10.0, 20.0], [30.0, 40.0]])
         model, _ = _make_model_with_raster(data, band_name="val")
-        style = PropertyLayerStyle(colormap="viridis", vmin=10, vmax=0)
 
-        with pytest.raises(ValueError, match=r"'vmin' \(10\).*'vmax' \(0\)"):
-            _render_rasters(model, style)
+        with pytest.raises(ValueError, match=r"'vmin' \(50\).*'vmax' \(40.0\)"):
+            _render_rasters(model, lambda ln, bn: RasterStyle(vmin=50))
 
     def test_equal_bounds_still_render(self):
         data = np.array([[10.0, 10.0], [10.0, 10.0]])
         model, _ = _make_model_with_raster(data, band_name="val")
 
-        rasters = _render_rasters(
-            model, PropertyLayerStyle(colormap="viridis", vmin=10, vmax=10)
-        )
+        rasters = _render_rasters(model, lambda ln, bn: RasterStyle(vmin=10, vmax=10))
         assert len(rasters) == 1
+
+
+class TestNorm:
+    """A Matplotlib norm replaces vmin/vmax and is never changed by rendering."""
+
+    @staticmethod
+    def _render(model, style):
+        rasters = _render_rasters(model, lambda ln, bn: style)
+        return _decode_data_url_to_rgba(rasters[0]["url"])
+
+    def test_log_norm_pixel_exact(self):
+        data = np.array([[1.0, 10.0], [100.0, 1000.0]])
+        model, _ = _make_model_with_raster(data)
+        norm = matplotlib.colors.LogNorm(vmin=1, vmax=1000)
+
+        decoded = self._render(model, RasterStyle(norm=norm))
+
+        # Each value is 10 times the last, so the colours are evenly spaced.
+        steps = np.array([[0, 1 / 3], [2 / 3, 1]])
+        expected = (matplotlib.colormaps["viridis"](steps) * 255).astype(np.uint8)
+        np.testing.assert_array_equal(decoded, expected)
+
+    def test_boundary_norm_colours_categories(self):
+        data = np.array([[0.0, 1.0], [2.0, np.nan]])
+        model, _ = _make_model_with_raster(data)
+        style = RasterStyle(
+            cmap=matplotlib.colors.ListedColormap(["red", "lime", "blue"]),
+            norm=matplotlib.colors.BoundaryNorm([-0.5, 0.5, 1.5, 2.5], ncolors=3),
+        )
+
+        decoded = self._render(model, style)
+
+        assert decoded[0, 0].tolist() == [255, 0, 0, 255]
+        assert decoded[0, 1].tolist() == [0, 255, 0, 255]
+        assert decoded[1, 0].tolist() == [0, 0, 255, 255]
+        assert decoded[1, 1, 3] == 0
+
+    def test_unset_limits_follow_the_data_at_each_step(self):
+        model, layer = _make_model_with_raster(np.array([[0.0, 10.0]]), band_name="v")
+        norm = matplotlib.colors.Normalize()
+        style = RasterStyle(norm=norm)
+        self._render(model, style)
+
+        layer.cells[1][0].v = 1000.0
+        layer.cells[0][0].v = 500.0
+        decoded = self._render(model, style)
+
+        assert (norm.vmin, norm.vmax) == (None, None)
+        viridis = matplotlib.colormaps["viridis"]
+        expected = (viridis(np.array([[0.0, 1.0]])) * 255).astype(np.uint8)
+        np.testing.assert_array_equal(decoded, expected)
+
+    @pytest.mark.parametrize("bad", [np.nan, np.inf])
+    @pytest.mark.parametrize(
+        "style", [RasterStyle(), RasterStyle(norm=matplotlib.colors.Normalize())]
+    )
+    def test_invalid_cells_do_not_affect_the_limits(self, bad, style):
+        model, _ = _make_model_with_raster(np.array([[0.0, 10.0, bad]]))
+
+        decoded = self._render(model, style)
+
+        viridis = matplotlib.colormaps["viridis"]
+        expected = (viridis(np.array([0.0, 1.0])) * 255).astype(np.uint8)
+        np.testing.assert_array_equal(decoded[0, :2], expected)
+        assert decoded[0, 2, 3] == 0
+
+
+class TestListPortrayal:
+    """The list decides which rasters reach the map, and which one is on top."""
+
+    def test_overlays_follow_the_list_across_layers(self):
+        model = mesa.Model()
+        model.space = mg.GeoSpace(crs="epsg:4326", warn_crs_conversion=False)
+        for name in ("first", "second", "third"):
+            layer = RasterLayer(1, 1, "epsg:4326", [0, 0, 1, 1], model)
+            layer.set_band("v", 1.0)
+            model.space.add_layer(layer, name=name)
+        photo = ImageLayer(np.full((4, 1, 1), 255, np.uint8), "epsg:4326", [0, 0, 1, 1])
+        model.space.add_layer(photo, name="photo")
+
+        def flat(color):
+            return RasterStyle(cmap=matplotlib.colors.ListedColormap([color]))
+
+        rasters = _render_rasters(
+            model,
+            [
+                RasterPortrayal(layer="photo"),
+                RasterPortrayal(layer="third", band="v", style=flat("blue")),
+                RasterPortrayal(layer="first", band="v", style=flat("red")),
+            ],
+        )
+
+        pixels = [_decode_data_url_to_rgba(r["url"])[0, 0].tolist() for r in rasters]
+        assert pixels == [[255, 255, 255, 255], [0, 0, 255, 255], [255, 0, 0, 255]]
 
 
 class TestMissingAgentPortrayalWarns:
@@ -847,7 +788,7 @@ class TestMissingAgentPortrayalWarns:
 
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
-            _render_rasters(model, PropertyLayerStyle(colormap="viridis"))
+            _render_rasters(model, lambda ln, bn: RasterStyle())
             relevant = [w for w in caught if "agent_portrayal" in str(w.message)]
         assert relevant == []
 
@@ -940,9 +881,9 @@ class TestReprojectedRasterPixelExact:
     def test_reprojected_render_matches_cast_after_warp(self):
         data = np.array([[0.0, 25.0, 50.0], [75.0, 100.0, 10.0], [90.0, 40.0, 60.0]])
         model, layer = self._mercator_model(data)
-        style = PropertyLayerStyle(colormap="viridis", vmin=0, vmax=100, alpha=0.8)
+        style = RasterStyle(cmap="viridis", vmin=0, vmax=100, alpha=0.8)
 
-        rasters = _render_rasters(model, style)
+        rasters = _render_rasters(model, lambda ln, bn: style)
         assert len(rasters) == 1
         decoded = _decode_data_url_to_rgba(rasters[0]["url"])
 
@@ -966,9 +907,7 @@ class TestReprojectedRasterPixelExact:
         data = np.array([[0.0, 50.0], [100.0, 25.0]])
         model, _ = self._mercator_model(data)
 
-        rasters = _render_rasters(
-            model, PropertyLayerStyle(colormap="viridis", vmin=0, vmax=100)
-        )
+        rasters = _render_rasters(model, lambda ln, bn: RasterStyle(vmin=0, vmax=100))
         bounds = rasters[0]["bounds"]
         assert bounds != [[0, 0], [1_000_000, 1_000_000]]
         assert -90 < bounds[0][0] < 90
@@ -1102,21 +1041,21 @@ class TestRasterPortrayalForwarding:
         )
         return model
 
-    def test_style_reaches_geospace_leaflet_and_mapmodule(self, mocker):
+    def test_portrayal_reaches_geospace_leaflet_and_mapmodule(self, mocker):
         leaflet_spy = mocker.spy(mgv.components.geospace_component, "GeoSpaceLeaflet")
         mapmodule_spy = mocker.spy(mgv.components.geospace_component, "MapModule")
-        style = PropertyLayerStyle(colormap="viridis")
+        portrayal = [RasterPortrayal(layer="terrain", band="elevation")]
 
-        model = self._render_component(mocker, raster_portrayal=style)
+        model = self._render_component(mocker, raster_portrayal=portrayal)
 
         leaflet_spy.assert_called_with(
             model,
             {"color": "gray"},
             None,
             xyz.OpenStreetMap.Mapnik,
-            raster_portrayal=style,
+            raster_portrayal=portrayal,
         )
-        assert mapmodule_spy.call_args.kwargs["raster_portrayal"] is style
+        assert mapmodule_spy.call_args.kwargs["raster_portrayal"] is portrayal
 
     def test_default_call_omits_the_keyword(self, mocker):
         leaflet_spy = mocker.spy(mgv.components.geospace_component, "GeoSpaceLeaflet")

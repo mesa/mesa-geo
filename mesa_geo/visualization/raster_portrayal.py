@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import geopandas as gpd
+from matplotlib import colormaps
 from matplotlib.colors import Colormap, Normalize
 
 from mesa_geo.raster_layers import RasterLayer
@@ -22,8 +23,9 @@ class RasterStyle:
     :param norm: Matplotlib ``Normalize`` object, such as ``LogNorm`` or
         ``BoundaryNorm``. Cannot be combined with ``vmin`` or ``vmax``.
     :param alpha: Overall opacity, from 0 (invisible) to 1 (solid).
-    :raises ValueError: If ``norm`` is combined with ``vmin`` or ``vmax``, or
-        if ``vmin`` is greater than ``vmax``.
+    :raises TypeError: If ``cmap`` is neither a name nor a ``Colormap``.
+    :raises ValueError: If ``cmap`` is an unknown name, if ``norm`` is combined
+        with ``vmin`` or ``vmax``, or if ``vmin`` is greater than ``vmax``.
     """
 
     cmap: str | Colormap = "viridis"
@@ -33,6 +35,13 @@ class RasterStyle:
     alpha: float = 1.0
 
     def __post_init__(self):
+        if not isinstance(self.cmap, (str, Colormap)):
+            raise TypeError(
+                "'cmap' must be a colormap name or a matplotlib Colormap, "
+                f"got {type(self.cmap).__name__}."
+            )
+        if isinstance(self.cmap, str) and self.cmap not in colormaps:
+            raise ValueError(f"Unknown colormap name: {self.cmap!r}.")
         if self.norm is not None and (self.vmin is not None or self.vmax is not None):
             raise ValueError(
                 "'norm' cannot be combined with 'vmin' or 'vmax'. "
