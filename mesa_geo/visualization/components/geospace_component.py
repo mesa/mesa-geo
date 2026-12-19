@@ -621,10 +621,8 @@ class MapModule:
 
     def _render_layers(self, model):
         layers = {"rasters": [], "vectors": [], "total_bounds": []}
-        name_lookup = getattr(model.space, "_name_for_layer", lambda _: None)
-        for layer in model.space.layers:
+        for layer_name, layer in model.space._layers.items():
             if isinstance(layer, RasterBase):
-                layer_name = name_lookup(layer)
                 layers["rasters"].extend(
                     self.raster_renderer.render_layer(layer, layer_name)
                 )
