@@ -99,6 +99,7 @@ def test_bad_entries_raise(space, entry, error, message):
 @pytest.mark.parametrize(
     "portrayal",
     [
+        {"layer": "terrain", "band": "water"},
         RasterStyle(),
         RasterPortrayal(layer="terrain", band="water"),
         (p for p in [RasterPortrayal(layer="terrain", band="water")]),
