@@ -6,8 +6,8 @@ layers are styled through `raster_portrayal`, which colours whole bands at once 
 matplotlib colormaps instead of asking for one RGBA tuple per cell.
 
 `raster_portrayal` is keyword-only and optional. Without it, raster layers fall back to
-the [legacy per-cell path](#legacy-per-cell-path), so existing models keep rendering
-unchanged.
+the [legacy per-cell path](#legacy-per-cell-path), so existing raster layers look the same
+as before.
 
 ## Quick start
 
@@ -44,7 +44,9 @@ component = make_geospace_component(
 ```
 
 `layer` is the name given to `space.add_layer(layer, name="terrain")`, and `band` is the
-name of a band in that layer. A wrong name raises an error that lists the available names.
+name of a band in that layer. A wrong name raises an error when the map is drawn, and the
+error lists the available names. Use `NaN` where there is no water, so those cells stay
+clear.
 
 The component is then passed to `SolaraViz` through the `components=` keyword, where
 `model` and `model_params` are your own model instance and parameters:
@@ -62,7 +64,7 @@ page = SolaraViz(
 
 ## What is drawn, and in which order
 
-Only the listed layers and bands are drawn, in the order of the list. Later items are
+Only the listed rasters are drawn, in the order of the list. Later items are
 drawn on top of earlier ones, so in the quick start the water covers the elevation. The
 order can mix bands from different layers. Vector layers and agents are not part of the
 list, and are always drawn above the rasters.
@@ -105,7 +107,7 @@ RasterStyle(cmap="Reds", vmin=0, vmax=100)
 ```
 
 A limit of `0` is kept as a real limit. `vmin` above `vmax` raises `ValueError`, also when
-one of them comes from the data.
+one of them comes from the data. To avoid this during a run, set both.
 
 ### Categories
 
@@ -158,6 +160,16 @@ RasterStyle(cmap=fade, vmin=0, vmax=100)
 
 `NaN` and infinite cells are drawn fully transparent, and they do not affect the limits
 taken from the data. A band without any valid cell is skipped.
+
+Files often mark missing cells with a special number, such as `-9999`. Replace it with
+`NaN` first, or it counts as a normal value and stretches the colours:
+
+```python
+import numpy as np
+
+elevation = layer.get_band("elevation")
+layer.set_band("elevation", np.where(elevation == -9999, np.nan, elevation))
+```
 
 ## Choosing styles with a function
 
@@ -236,16 +248,15 @@ The `color`, `fillColor` and `fill_color` keys are converted; `fill_color` is no
 opaque hex value plus a matching `opacity` or `fill_opacity`, because ipyleaflet's `Color`
 trait rejects 8-digit hex on older ipywidgets.
 
-Values matplotlib cannot parse are passed through untouched, so CSS-only keywords still
-reach Leaflet. `"none"` and `"transparent"` are deliberately preserved rather than
-normalized to a transparent hex, since Leaflet hit-tests `fill: none` differently from a
-fully transparent fill.
+For lines and polygons, values matplotlib cannot parse are passed through untouched, so
+CSS-only keywords still reach Leaflet. `"none"` and `"transparent"` are also kept as they
+are, since Leaflet hit-tests `fill: none` differently from a fully transparent fill. For
+point markers, a `fillColor` that matplotlib cannot parse is ignored.
 
 ## Current limitations
 
 - No colour legend is drawn. It is an open request in
   [mesa-geo#97](https://github.com/mesa/mesa-geo/issues/97).
-- The band read is still a Python-level loop over cells, so the pipeline is fast at the
-  colouring step but not vectorized end to end.
-- Reprojection and PNG encoding are the same on both paths, and together they take most
-  of the render time on large layers.
+- Bands are still read cell by cell in Python. On large layers this is often the slowest
+  step.
+- Reprojection and PNG encoding work the same way on both paths.
