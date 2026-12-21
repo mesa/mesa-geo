@@ -452,7 +452,9 @@ class _AgentLayer:
             for agent in agents:
                 self._id_to_agent[agent.unique_id] = agent
             if self._idx:
-                self._recreate_rtree(agents)
+                # new agents are already in self._id_to_agent, so rebuild from
+                # self.agents only; passing them again would index them twice
+                self._recreate_rtree()
         self._total_bounds = None
 
     def remove_agent(self, agent):
