@@ -468,14 +468,14 @@ class _AgentLayer:
         if isinstance(agents, GeoAgent):
             agent = agents
             self._id_to_agent[agent.unique_id] = agent
-            if self._idx:
+            if self._idx is not None:
                 bounds = agent.geometry.bounds
                 self._idx.insert(agent.unique_id, bounds, None)
                 self._indexed_bounds[agent.unique_id] = bounds
         else:
             for agent in agents:
                 self._id_to_agent[agent.unique_id] = agent
-            if self._idx:
+            if self._idx is not None:
                 self._recreate_rtree(agents)
         self._total_bounds = None
 
@@ -485,7 +485,7 @@ class _AgentLayer:
         """
 
         del self._id_to_agent[agent.unique_id]
-        if self._idx:
+        if self._idx is not None:
             # delete with the bounds the agent was indexed with, which differ
             # from its current bounds if its geometry changed after indexing
             bounds = self._indexed_bounds.pop(agent.unique_id, None)
@@ -500,7 +500,7 @@ class _AgentLayer:
 
         if agent.unique_id not in self._id_to_agent:
             raise ValueError(f"Agent {agent.unique_id} is not in the layer.")
-        if self._idx:
+        if self._idx is not None:
             old_bounds = self._indexed_bounds.get(agent.unique_id)
             if old_bounds is not None:
                 self._idx.delete(agent.unique_id, old_bounds)

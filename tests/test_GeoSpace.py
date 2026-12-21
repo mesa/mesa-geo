@@ -132,6 +132,33 @@ class TestGeoSpace(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.geo_space.update_agent(self.agents[0])
 
+    def test_add_agents_list_after_index_is_built(self):
+        self.geo_space.add_agents(self.disjoint_agent)
+        list(self.geo_space.agents_at((11, 11)))  # build the index
+        self.geo_space.add_agents([self.polygon_agent, self.touching_agent])
+
+        # each agent is found only once, and can be removed cleanly
+        self.assertEqual(list(self.geo_space.agents_at((1, 1))), [self.polygon_agent])
+        self.geo_space.remove_agent(self.polygon_agent)
+        self.assertEqual(list(self.geo_space.agents_at((1, 1))), [])
+
+    def test_agents_are_indexed_after_index_is_emptied(self):
+        for as_list in (False, True):
+            with self.subTest(as_list=as_list):
+                geo_space = mg.GeoSpace()
+                geo_space.add_agents(self.polygon_agent)
+                list(geo_space.agents_at((1, 1)))  # build the index
+                geo_space.remove_agent(self.polygon_agent)
+
+                agent = self.agent_creator.create_agent(Point(10, 10))
+                geo_space.add_agents([agent] if as_list else agent)
+                self.assertEqual(list(geo_space.agents_at((10, 10))), [agent])
+
+                agent.geometry = Point(30, 30)
+                geo_space.update_agent(agent)
+                self.assertEqual(list(geo_space.agents_at((10, 10))), [])
+                self.assertEqual(list(geo_space.agents_at((30, 30))), [agent])
+
     def test_add_image_layer(self):
         with self.assertWarns(Warning):
             self.geo_space.add_layer(self.image_layer)
