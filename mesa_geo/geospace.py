@@ -566,6 +566,9 @@ class _AgentLayer:
                     if attr not in {"model", "pos", "_crs"}
                 }
                 agents_list.append(agent_dict)
+        if not agents_list:
+            return gpd.GeoDataFrame(geometry=[])
+
         agents_gdf = gpd.GeoDataFrame.from_records(agents_list)
         # workaround for geometry column not being set in `from_records`
         # see https://github.com/geopandas/geopandas/issues/3152
