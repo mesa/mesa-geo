@@ -337,6 +337,18 @@ class TestGeoSpace(unittest.TestCase):
             self.touching_agent.unique_id,
         )
 
+    def test_get_neighbors_no_warnings(self):
+        """Disconnected agents are fine, so finding neighbors shouldn't warn."""
+        self.geo_space.add_agents(
+            [self.polygon_agent, self.touching_agent, self.disjoint_agent]
+        )
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            neighbors = self.geo_space.get_neighbors(self.polygon_agent)
+            disjoint_neighbors = self.geo_space.get_neighbors(self.disjoint_agent)
+        self.assertEqual(neighbors, [self.touching_agent])
+        self.assertEqual(disjoint_neighbors, [])
+
     def test_to_crs_not_inplace(self):
         model = mesa.Model()
         space = mg.GeoSpace(crs="EPSG:3395")
