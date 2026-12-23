@@ -488,9 +488,8 @@ class _AgentLayer:
         if self._idx is not None:
             # delete with the bounds the agent was indexed with, which differ
             # from its current bounds if its geometry changed after indexing
-            bounds = self._indexed_bounds.pop(agent.unique_id, None)
-            if bounds is not None:
-                self._idx.delete(agent.unique_id, bounds)
+            bounds = self._indexed_bounds.pop(agent.unique_id)
+            self._idx.delete(agent.unique_id, bounds)
         self._total_bounds = None
 
     def update_agent(self, agent):
@@ -501,9 +500,8 @@ class _AgentLayer:
         if agent.unique_id not in self._id_to_agent:
             raise ValueError(f"Agent {agent.unique_id} is not in the layer.")
         if self._idx is not None:
-            old_bounds = self._indexed_bounds.get(agent.unique_id)
-            if old_bounds is not None:
-                self._idx.delete(agent.unique_id, old_bounds)
+            old_bounds = self._indexed_bounds[agent.unique_id]
+            self._idx.delete(agent.unique_id, old_bounds)
             new_bounds = agent.geometry.bounds
             self._idx.insert(agent.unique_id, new_bounds, None)
             self._indexed_bounds[agent.unique_id] = new_bounds

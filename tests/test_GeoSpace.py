@@ -128,6 +128,16 @@ class TestGeoSpace(unittest.TestCase):
         self.geo_space.remove_agent(moved_agent)
         self.assertEqual(list(self.geo_space.agents_at((50, 50))), [])
 
+    def test_update_agent_before_index_is_built(self):
+        agent = self.agents[0]
+        self.geo_space.add_agents(agent)
+        np.testing.assert_allclose(self.geo_space.total_bounds, [1, 1, 1, 1])
+
+        agent.geometry = Point(20, 20)
+        self.geo_space.update_agent(agent)
+        np.testing.assert_allclose(self.geo_space.total_bounds, [20, 20, 20, 20])
+        self.assertEqual(list(self.geo_space.agents_at((20, 20))), [agent])
+
     def test_update_agent_not_in_space(self):
         with self.assertRaises(ValueError):
             self.geo_space.update_agent(self.agents[0])
