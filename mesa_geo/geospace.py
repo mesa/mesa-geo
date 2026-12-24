@@ -280,18 +280,19 @@ class GeoSpace(GeoBase):
         self._agent_layer.remove_agent(agent)
         self._total_bounds = None
 
-    def update_agent(self, agent):
-        """Update the spatial index of an agent after its geometry changed.
+    def set_agent_geometry(self, agent, geometry):
+        """Set the geometry of an agent in the GeoSpace.
 
-        Call this after modifying ``agent.geometry`` of an agent already in the
-        GeoSpace, so that spatial queries (e.g., ``agents_at``,
-        ``get_neighbors_within_distance``) and ``total_bounds`` reflect its new
-        location.
+        Use this to move an agent or change its shape, instead of assigning
+        ``agent.geometry`` directly, so that spatial queries (e.g., ``agents_at``,
+        ``get_neighbors_within_distance``) and ``total_bounds`` use the new
+        geometry.
 
-        :param GeoAgent agent: The agent whose geometry has changed.
+        :param GeoAgent agent: The agent to change.
+        :param geometry: The new Shapely geometry, in the crs of the GeoSpace.
         :raises ValueError: If the agent is not in the GeoSpace.
         """
-        self._agent_layer.update_agent(agent)
+        self._agent_layer.set_agent_geometry(agent, geometry)
         self._total_bounds = None
 
     def get_relation(self, agent, relation):
@@ -494,19 +495,20 @@ class _AgentLayer:
             self._idx.delete(agent.unique_id, bounds)
         self._total_bounds = None
 
-    def update_agent(self, agent):
+    def set_agent_geometry(self, agent, geometry):
         """
-        Update the spatial index of an agent whose geometry has changed.
+        Set the geometry of an agent and update its entry in the spatial index.
         """
 
         if agent.unique_id not in self._id_to_agent:
             raise ValueError(f"Agent {agent.unique_id} is not in the layer.")
+        new_bounds = geometry.bounds
         if self._idx is not None:
             old_bounds = self._indexed_bounds[agent.unique_id]
             self._idx.delete(agent.unique_id, old_bounds)
-            new_bounds = agent.geometry.bounds
             self._idx.insert(agent.unique_id, new_bounds, None)
             self._indexed_bounds[agent.unique_id] = new_bounds
+        agent.geometry = geometry
         self._neighborhood = None
         self._total_bounds = None
 

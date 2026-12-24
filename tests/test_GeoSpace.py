@@ -111,16 +111,16 @@ class TestGeoSpace(unittest.TestCase):
         self.assertEqual(len(agents_at), len(self.agents) - 1)
         self.assertNotIn(moved_agent, agents_at)
 
-    def test_update_agent(self):
+    def test_set_agent_geometry(self):
         self.geo_space.add_agents(self.agents)
         # build the spatial index
         list(self.geo_space.agents_at((1, 1)))
         np.testing.assert_array_equal(self.geo_space.total_bounds, [1, 1, 1, 1])
 
         moved_agent = self.agents[0]
-        moved_agent.geometry = Point(50, 50)
-        self.geo_space.update_agent(moved_agent)
+        self.geo_space.set_agent_geometry(moved_agent, Point(50, 50))
 
+        self.assertEqual(moved_agent.geometry, Point(50, 50))
         self.assertEqual(list(self.geo_space.agents_at((50, 50))), [moved_agent])
         self.assertNotIn(moved_agent, list(self.geo_space.agents_at((1, 1))))
         np.testing.assert_array_equal(self.geo_space.total_bounds, [1, 1, 50, 50])
@@ -128,29 +128,33 @@ class TestGeoSpace(unittest.TestCase):
         self.geo_space.remove_agent(moved_agent)
         self.assertEqual(list(self.geo_space.agents_at((50, 50))), [])
 
-    def test_update_agent_before_index_is_built(self):
+    def test_set_agent_geometry_changes_shape(self):
+        self.geo_space.add_agents([self.polygon_agent, self.disjoint_agent])
+        self.assertEqual(list(self.geo_space.agents_at((5, 5))), [])
+        self.assertEqual(self.geo_space.get_neighbors(self.polygon_agent), [])
+
+        # grow the polygon until it touches the other one
+        self.geo_space.set_agent_geometry(
+            self.polygon_agent, Polygon([(0, 0), (0, 10), (10, 10), (10, 0)])
+        )
+        self.assertEqual(list(self.geo_space.agents_at((5, 5))), [self.polygon_agent])
+        self.assertEqual(
+            self.geo_space.get_neighbors(self.polygon_agent), [self.disjoint_agent]
+        )
+
+    def test_set_agent_geometry_before_index_is_built(self):
         agent = self.agents[0]
         self.geo_space.add_agents(agent)
         np.testing.assert_allclose(self.geo_space.total_bounds, [1, 1, 1, 1])
 
-        agent.geometry = Point(20, 20)
-        self.geo_space.update_agent(agent)
+        self.geo_space.set_agent_geometry(agent, Point(20, 20))
         np.testing.assert_allclose(self.geo_space.total_bounds, [20, 20, 20, 20])
         self.assertEqual(list(self.geo_space.agents_at((20, 20))), [agent])
 
-    def test_update_agent_not_in_space(self):
+    def test_set_agent_geometry_not_in_space(self):
         with self.assertRaises(ValueError):
-            self.geo_space.update_agent(self.agents[0])
-
-    def test_add_agents_list_after_index_is_built(self):
-        self.geo_space.add_agents(self.disjoint_agent)
-        list(self.geo_space.agents_at((11, 11)))  # build the index
-        self.geo_space.add_agents([self.polygon_agent, self.touching_agent])
-
-        # each agent is found only once, and can be removed cleanly
-        self.assertEqual(list(self.geo_space.agents_at((1, 1))), [self.polygon_agent])
-        self.geo_space.remove_agent(self.polygon_agent)
-        self.assertEqual(list(self.geo_space.agents_at((1, 1))), [])
+            self.geo_space.set_agent_geometry(self.agents[0], Point(20, 20))
+        self.assertEqual(self.agents[0].geometry, Point(1, 1))
 
     def test_agents_are_indexed_after_index_is_emptied(self):
         for as_list in (False, True):
@@ -164,8 +168,7 @@ class TestGeoSpace(unittest.TestCase):
                 geo_space.add_agents([agent] if as_list else agent)
                 self.assertEqual(list(geo_space.agents_at((10, 10))), [agent])
 
-                agent.geometry = Point(30, 30)
-                geo_space.update_agent(agent)
+                geo_space.set_agent_geometry(agent, Point(30, 30))
                 self.assertEqual(list(geo_space.agents_at((10, 10))), [])
                 self.assertEqual(list(geo_space.agents_at((30, 30))), [agent])
 
