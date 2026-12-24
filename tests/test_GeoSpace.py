@@ -168,6 +168,7 @@ class TestGeoSpace(unittest.TestCase):
                 geo_space.update_agent(agent)
                 self.assertEqual(list(geo_space.agents_at((10, 10))), [])
                 self.assertEqual(list(geo_space.agents_at((30, 30))), [agent])
+
     def test_add_agents_list_after_index_built(self):
         # https://github.com/mesa/mesa-geo/issues/352
         self.geo_space.add_agents([self.disjoint_agent])
