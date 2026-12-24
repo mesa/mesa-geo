@@ -108,7 +108,7 @@ class TestGeoSpace(unittest.TestCase):
         self.geo_space.add_agents([self.polygon_agent, self.touching_agent])
 
         # each agent is indexed exactly once
-        self.assertEqual(self.geo_space._agent_layer._idx.get_size(), 3)
+        self.assertEqual(len(self.geo_space._agent_layer._idx), 3)
         self.assertEqual(list(self.geo_space.agents_at((1, 1))), [self.polygon_agent])
         self.assertEqual(
             list(self.geo_space.get_intersecting_agents(self.polygon_agent)),
