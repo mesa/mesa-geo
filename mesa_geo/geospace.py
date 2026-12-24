@@ -402,7 +402,11 @@ class _AgentLayer:
 
         agents = self.agents
         geometries = [agent.geometry for agent in agents]
-        self._neighborhood = weights.contiguity.Queen.from_iterable(geometries)
+        # Skip libpysal's connectivity check: it builds a sparse matrix we don't use,
+        # only to warn about disconnected agents, which are normal here.
+        self._neighborhood = weights.contiguity.Queen.from_iterable(
+            geometries, silence_warnings=True
+        )
         self._neighborhood.agents = agents
         self._neighborhood.idx = {}
         for agent, key in zip(agents, self._neighborhood.neighbors.keys()):
