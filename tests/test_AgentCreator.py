@@ -169,3 +169,20 @@ class TestAgentCreator(unittest.TestCase):
         self.assertEqual(agents[0].Country, "Argentina")
         self.assertEqual(agents[0].geometry, Point(-58.66, -34.58))
         self.assertEqual(agents[0].crs, gdf.crs)
+
+    def test_from_GeoDataFrame_preserves_existing_agent_ids(self):
+        geo_space = mg.GeoSpace(crs="epsg:3857")
+        agents = [
+            self.agent_creator_with_crs.create_agent(Point(0, 0)),
+            self.agent_creator_with_crs.create_agent(Point(10, 10)),
+        ]
+        geo_space.add_agents(agents)
+
+        gdf = geo_space.get_agents_as_GeoDataFrame()
+        imported_agents = self.agent_creator_with_crs.from_GeoDataFrame(gdf)
+        geo_space.add_agents(imported_agents)
+
+        self.assertEqual(len(self.model.agents), 4)
+        self.assertEqual(len(geo_space.agents), 4)
+        self.assertTrue(all(agent in geo_space.agents for agent in agents))
+        self.assertEqual(len({agent.unique_id for agent in geo_space.agents}), 4)
