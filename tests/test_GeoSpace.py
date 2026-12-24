@@ -238,6 +238,35 @@ class TestGeoSpace(unittest.TestCase):
             self.geo_space.get_agents_as_GeoDataFrame().crs, agents_gdf.crs
         )
 
+    def test_get_agents_as_GeoDataFrame_when_empty(self):
+        agents_gdf = self.geo_space.get_agents_as_GeoDataFrame()
+
+        self.assertIsInstance(agents_gdf, gpd.GeoDataFrame)
+        self.assertEqual(len(agents_gdf), 0)
+        self.assertEqual(agents_gdf.crs, self.geo_space.crs)
+        self.assertEqual(agents_gdf.geometry.name, "geometry")
+
+    def test_get_agents_as_GeoDataFrame_when_no_agents_match_agent_cls(self):
+        class OtherAgent(mg.GeoAgent):
+            pass
+
+        class DifferentAgent(mg.GeoAgent):
+            pass
+
+        agent = OtherAgent(
+            model=self.model,
+            geometry=Point(1, 1),
+            crs="epsg:3857",
+        )
+        self.geo_space.add_agents(agent)
+
+        agents_gdf = self.geo_space.get_agents_as_GeoDataFrame(agent_cls=DifferentAgent)
+
+        self.assertIsInstance(agents_gdf, gpd.GeoDataFrame)
+        self.assertEqual(len(agents_gdf), 0)
+        self.assertEqual(agents_gdf.crs, self.geo_space.crs)
+        self.assertEqual(agents_gdf.geometry.name, "geometry")
+
     def test_get_relation_contains(self):
         self.geo_space.add_agents(self.polygon_agent)
         self.assertEqual(
