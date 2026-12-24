@@ -168,6 +168,30 @@ class TestGeoSpace(unittest.TestCase):
                 geo_space.update_agent(agent)
                 self.assertEqual(list(geo_space.agents_at((10, 10))), [])
                 self.assertEqual(list(geo_space.agents_at((30, 30))), [agent])
+    def test_add_agents_list_after_index_built(self):
+        # https://github.com/mesa/mesa-geo/issues/352
+        self.geo_space.add_agents([self.disjoint_agent])
+        # querying builds the rtree index
+        self.assertEqual(
+            list(self.geo_space.agents_at((11, 11))), [self.disjoint_agent]
+        )
+
+        self.geo_space.add_agents([self.polygon_agent, self.touching_agent])
+
+        # each agent is indexed exactly once
+        self.assertEqual(len(self.geo_space._agent_layer._idx), 3)
+        self.assertEqual(list(self.geo_space.agents_at((1, 1))), [self.polygon_agent])
+        self.assertEqual(
+            list(self.geo_space.get_intersecting_agents(self.polygon_agent)),
+            [self.touching_agent],
+        )
+
+        # removing an agent leaves no stale index entry behind
+        self.geo_space.remove_agent(self.polygon_agent)
+        self.assertEqual(list(self.geo_space.agents_at((1, 1))), [])
+        self.assertEqual(
+            list(self.geo_space.get_intersecting_agents(self.touching_agent)), []
+        )
 
     def test_add_image_layer(self):
         with self.assertWarns(Warning):
