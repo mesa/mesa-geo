@@ -55,6 +55,7 @@ dynamic = ["version"]
 
 [project.optional-dependencies]
 dev = [
+  "pre-commit",
   "ruff",
   "coverage",
   "pytest >= 4.6",
