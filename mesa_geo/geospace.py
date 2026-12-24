@@ -330,8 +330,9 @@ class GeoSpace(GeoBase):
         :return: A GeoDataFrame of the GeoAgents.
         :rtype: gpd.GeoDataFrame
         """
-
-        return self._agent_layer.get_agents_as_GeoDataFrame(agent_cls)
+        agents_gdf = self._agent_layer.get_agents_as_GeoDataFrame(agent_cls)
+        agents_gdf.set_crs(self.crs, inplace=True)
+        return agents_gdf
 
 
 class _AgentLayer:
@@ -556,10 +557,8 @@ class _AgentLayer:
         """
 
         agents_list = []
-        crs = None
         for agent in self.agents:
             if isinstance(agent, agent_cls):
-                crs = agent.crs
                 agent_dict = {
                     attr: value
                     for attr, value in vars(agent).items()
@@ -574,5 +573,4 @@ class _AgentLayer:
         # see https://github.com/geopandas/geopandas/issues/3152
         # may be removed when the issue is resolved
         agents_gdf.set_geometry("geometry", inplace=True)
-        agents_gdf.crs = crs
         return agents_gdf
