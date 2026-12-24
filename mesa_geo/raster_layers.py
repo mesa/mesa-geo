@@ -493,12 +493,27 @@ class RasterLayer(RasterBase):
             x, y = cast(Coordinate, index)
             return self.cells[x][y]
 
+        # Normalize an int index the same way list indexing does, so that
+        # negative values count from the end and out-of-range values raise
+        # IndexError (as cells[x, y] does), instead of producing an empty slice.
         if isinstance(x, int):
             # cells[x, :]
+            try:
+                x = range(self.width)[x]
+            except IndexError:
+                raise IndexError(
+                    f"x index {x} out of range for width {self.width}"
+                ) from None
             x = slice(x, x + 1)
 
         if isinstance(y, int):
-            # grid[:, y]
+            # cells[:, y]
+            try:
+                y = range(self.height)[y]
+            except IndexError:
+                raise IndexError(
+                    f"y index {y} out of range for height {self.height}"
+                ) from None
             y = slice(y, y + 1)
 
         # cells[:, :]

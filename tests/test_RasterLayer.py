@@ -348,6 +348,49 @@ class TestRasterLayer(unittest.TestCase):
         self.assertEqual(max_cell.pos, (1, 1))
         self.assertEqual(max_cell.elevation, 4)
 
+    def test_getitem_int_returns_column(self):
+        self.assertIs(self.raster_layer[1], self.raster_layer.cells[1])
+
+    def test_getitem_list_of_positions(self):
+        cells = self.raster_layer[(0, 0), (1, 2)]
+        self.assertEqual([cell.pos for cell in cells], [(0, 0), (1, 2)])
+
+    def test_getitem_single_cell(self):
+        self.assertEqual(self.raster_layer[1, 2].pos, (1, 2))
+        self.assertEqual(self.raster_layer[-1, -1].pos, (1, 2))
+
+    def test_getitem_column_slice(self):
+        cells = self.raster_layer[1, :]
+        self.assertEqual([cell.pos for cell in cells], [(1, 0), (1, 1), (1, 2)])
+
+    def test_getitem_row_slice(self):
+        cells = self.raster_layer[:, 2]
+        self.assertEqual([cell.pos for cell in cells], [(0, 2), (1, 2)])
+
+    def test_getitem_negative_int_with_slice(self):
+        self.assertEqual(
+            [cell.pos for cell in self.raster_layer[-1, :]],
+            [cell.pos for cell in self.raster_layer[1, :]],
+        )
+        self.assertEqual(
+            [cell.pos for cell in self.raster_layer[:, -1]],
+            [cell.pos for cell in self.raster_layer[:, 2]],
+        )
+
+    def test_getitem_out_of_range_int_with_slice_raises(self):
+        with self.assertRaisesRegex(IndexError, "x index 2 out of range for width 2"):
+            self.raster_layer[2, :]
+        with self.assertRaisesRegex(IndexError, "y index -4 out of range for height 3"):
+            self.raster_layer[:, -4]
+
+    def test_getitem_full_slice(self):
+        cells = self.raster_layer[:, :]
+        self.assertEqual(len(cells), 6)
+        self.assertEqual(
+            [cell.pos for cell in cells],
+            [cell.pos for cell in self.raster_layer],
+        )
+
     def test_deprecated_pos_indices_accessors(self):
         cell = self.raster_layer.cells[0][0]
         with warnings.catch_warnings(record=True) as captured:
