@@ -1,3 +1,4 @@
+import copy
 import random
 import re
 import unittest
@@ -111,14 +112,14 @@ class TestGeoSpace(unittest.TestCase):
         self.assertEqual(len(agents_at), len(self.agents) - 1)
         self.assertNotIn(moved_agent, agents_at)
 
-    def test_set_agent_geometry(self):
+    def test_change_geometry(self):
         self.geo_space.add_agents(self.agents)
         # build the spatial index
         list(self.geo_space.agents_at((1, 1)))
         np.testing.assert_array_equal(self.geo_space.total_bounds, [1, 1, 1, 1])
 
         moved_agent = self.agents[0]
-        self.geo_space.set_agent_geometry(moved_agent, Point(50, 50))
+        moved_agent.geometry = Point(50, 50)
 
         self.assertEqual(moved_agent.geometry, Point(50, 50))
         self.assertEqual(list(self.geo_space.agents_at((50, 50))), [moved_agent])
@@ -128,33 +129,51 @@ class TestGeoSpace(unittest.TestCase):
         self.geo_space.remove_agent(moved_agent)
         self.assertEqual(list(self.geo_space.agents_at((50, 50))), [])
 
-    def test_set_agent_geometry_changes_shape(self):
+    def test_change_geometry_shape(self):
         self.geo_space.add_agents([self.polygon_agent, self.disjoint_agent])
         self.assertEqual(list(self.geo_space.agents_at((5, 5))), [])
         self.assertEqual(self.geo_space.get_neighbors(self.polygon_agent), [])
 
         # grow the polygon until it touches the other one
-        self.geo_space.set_agent_geometry(
-            self.polygon_agent, Polygon([(0, 0), (0, 10), (10, 10), (10, 0)])
-        )
+        self.polygon_agent.geometry = Polygon([(0, 0), (0, 10), (10, 10), (10, 0)])
         self.assertEqual(list(self.geo_space.agents_at((5, 5))), [self.polygon_agent])
         self.assertEqual(
             self.geo_space.get_neighbors(self.polygon_agent), [self.disjoint_agent]
         )
 
-    def test_set_agent_geometry_before_index_is_built(self):
+    def test_change_geometry_before_index_is_built(self):
         agent = self.agents[0]
         self.geo_space.add_agents(agent)
         np.testing.assert_allclose(self.geo_space.total_bounds, [1, 1, 1, 1])
 
-        self.geo_space.set_agent_geometry(agent, Point(20, 20))
+        agent.geometry = Point(20, 20)
         np.testing.assert_allclose(self.geo_space.total_bounds, [20, 20, 20, 20])
         self.assertEqual(list(self.geo_space.agents_at((20, 20))), [agent])
 
-    def test_set_agent_geometry_not_in_space(self):
-        with self.assertRaises(ValueError):
-            self.geo_space.set_agent_geometry(self.agents[0], Point(20, 20))
-        self.assertEqual(self.agents[0].geometry, Point(1, 1))
+    def test_change_geometry_of_copy(self):
+        agent = self.agents[0]
+        self.geo_space.add_agents(agent)
+        list(self.geo_space.agents_at((1, 1)))  # build the index
+
+        # a copy has the same unique_id, but isn't in the space
+        agent_copy = copy.copy(agent)
+        agent_copy.geometry = Point(50, 50)
+        self.assertEqual(list(self.geo_space.agents_at((1, 1))), [agent])
+        self.assertEqual(list(self.geo_space.agents_at((50, 50))), [])
+
+    def test_change_geometry_to_none_and_back(self):
+        agent = self.agents[0]
+        self.geo_space.add_agents(self.agents)
+        list(self.geo_space.agents_at((1, 1)))  # build the index
+
+        agent.geometry = None
+        self.assertNotIn(agent, list(self.geo_space.agents_at((1, 1))))
+        agent.geometry = Point(50, 50)
+        self.assertEqual(list(self.geo_space.agents_at((50, 50))), [agent])
+
+        agent.geometry = None
+        self.geo_space.remove_agent(agent)
+        self.assertNotIn(agent, self.geo_space.agents)
 
     def test_agents_are_indexed_after_index_is_emptied(self):
         for as_list in (False, True):
@@ -168,7 +187,7 @@ class TestGeoSpace(unittest.TestCase):
                 geo_space.add_agents([agent] if as_list else agent)
                 self.assertEqual(list(geo_space.agents_at((10, 10))), [agent])
 
-                geo_space.set_agent_geometry(agent, Point(30, 30))
+                agent.geometry = Point(30, 30)
                 self.assertEqual(list(geo_space.agents_at((10, 10))), [])
                 self.assertEqual(list(geo_space.agents_at((30, 30))), [agent])
 

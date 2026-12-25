@@ -22,7 +22,12 @@ from mesa_geo.geo_base import GeoBase
 class GeoAgent(Agent, GeoBase):
     """
     Base class for a geo model agent.
+
+    Assign ``agent.geometry`` to move the agent or change its shape. If the agent
+    is in a GeoSpace, its spatial queries use the new geometry right away.
     """
+
+    _space = None  # the GeoSpace the agent is in, set by the GeoSpace
 
     def __init__(self, model, geometry, crs):
         """
@@ -36,6 +41,18 @@ class GeoAgent(Agent, GeoBase):
         Agent.__init__(self, model)
         GeoBase.__init__(self, crs=crs)
         self.geometry = geometry
+
+    @property
+    def geometry(self) -> BaseGeometry | None:
+        """The agent's geometry, in the agent's crs."""
+        return self.__dict__["geometry"]
+
+    @geometry.setter
+    def geometry(self, geometry):
+        # stored under its own name, so that vars(agent) still contains "geometry"
+        self.__dict__["geometry"] = geometry
+        if self._space is not None:
+            self._space._on_geometry_change(self)
 
     @property
     def total_bounds(self) -> np.ndarray | None:
@@ -81,6 +98,7 @@ class GeoAgent(Agent, GeoBase):
 
         properties = dict(vars(self))
         properties["model"] = str(self.model)
+        properties.pop("_space", None)  # internal reference
         geometry = properties.pop("geometry")
         geometry = self.get_transformed_geometry(self.model.space.transformer)
 

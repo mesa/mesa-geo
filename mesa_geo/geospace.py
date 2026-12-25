@@ -52,6 +52,8 @@ class GeoSpace(GeoBase):
         if inplace:
             if self.crs.is_exact_same(target_crs):
                 return None
+            # before the agents change, so the index isn't updated for each of them
+            self._agent_layer._invalidate()
             for agent in self.agents:
                 agent.to_crs(target_crs, inplace=True)
             for layer in self._layers.values():
@@ -62,7 +64,6 @@ class GeoSpace(GeoBase):
                 crs_from=self.crs, crs_to="epsg:4326", always_xy=True
             )
             self._total_bounds = None
-            self._agent_layer._invalidate()
             return None
         else:
             geospace = GeoSpace(
@@ -265,9 +266,11 @@ class GeoSpace(GeoBase):
         if isinstance(agents, GeoAgent):
             agent = agents
             self._check_agent(agent)
+            agent._space = self
         else:
             for agent in agents:
                 self._check_agent(agent)
+                agent._space = self
         self._agent_layer.add_agents(agents)
         self._total_bounds = None
 
@@ -278,21 +281,12 @@ class GeoSpace(GeoBase):
     def remove_agent(self, agent):
         """Remove an agent from the GeoSpace."""
         self._agent_layer.remove_agent(agent)
+        agent._space = None
         self._total_bounds = None
 
-    def set_agent_geometry(self, agent, geometry):
-        """Set the geometry of an agent in the GeoSpace.
-
-        Use this to move an agent or change its shape, instead of assigning
-        ``agent.geometry`` directly, so that spatial queries (e.g., ``agents_at``,
-        ``get_neighbors_within_distance``) and ``total_bounds`` use the new
-        geometry.
-
-        :param GeoAgent agent: The agent to change.
-        :param geometry: The new Shapely geometry, in the crs of the GeoSpace.
-        :raises ValueError: If the agent is not in the GeoSpace.
-        """
-        self._agent_layer.set_agent_geometry(agent, geometry)
+    def _on_geometry_change(self, agent):
+        """Update the spatial index and bounds after an agent's geometry changed."""
+        self._agent_layer._on_geometry_change(agent)
         self._total_bounds = None
 
     def get_relation(self, agent, relation):
@@ -495,20 +489,19 @@ class _AgentLayer:
             self._idx.delete(agent.unique_id, bounds)
         self._total_bounds = None
 
-    def set_agent_geometry(self, agent, geometry):
+    def _on_geometry_change(self, agent):
         """
-        Set the geometry of an agent and update its entry in the spatial index.
+        Update the agent's entry in the spatial index and clear cached results.
         """
 
-        if agent.unique_id not in self._id_to_agent:
-            raise ValueError(f"Agent {agent.unique_id} is not in the layer.")
-        new_bounds = geometry.bounds
-        if self._idx is not None:
-            old_bounds = self._indexed_bounds[agent.unique_id]
-            self._idx.delete(agent.unique_id, old_bounds)
-            self._idx.insert(agent.unique_id, new_bounds, None)
-            self._indexed_bounds[agent.unique_id] = new_bounds
-        agent.geometry = geometry
+        if self._id_to_agent.get(agent.unique_id) is not agent:
+            return  # a copy of an agent in this layer
+        # without a geometry, the old entry can stay: no spatial query matches None
+        if self._idx is not None and agent.geometry is not None:
+            bounds = agent.geometry.bounds
+            self._idx.delete(agent.unique_id, self._indexed_bounds[agent.unique_id])
+            self._idx.insert(agent.unique_id, bounds, None)
+            self._indexed_bounds[agent.unique_id] = bounds
         self._neighborhood = None
         self._total_bounds = None
 
@@ -610,7 +603,7 @@ class _AgentLayer:
                 agent_dict = {
                     attr: value
                     for attr, value in vars(agent).items()
-                    if attr not in {"model", "pos", "_crs"}
+                    if attr not in {"model", "pos", "_crs", "_space"}
                 }
                 agents_list.append(agent_dict)
         agents_gdf = gpd.GeoDataFrame.from_records(agents_list)
