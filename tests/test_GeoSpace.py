@@ -175,6 +175,20 @@ class TestGeoSpace(unittest.TestCase):
         self.geo_space.remove_agent(agent)
         self.assertNotIn(agent, self.geo_space.agents)
 
+    def test_change_geometry_of_few_or_many_agents(self):
+        agents = [self.agent_creator.create_agent(Point(i, 0)) for i in range(200)]
+        self.geo_space.add_agents(agents)
+        list(self.geo_space.agents_at((0, 0)))  # build the index
+
+        # updates the index for one agent, rebuilds it for all
+        for y, moved_agents in enumerate((agents[:1], agents), start=1):
+            with self.subTest(moved=len(moved_agents)):
+                for i, agent in enumerate(moved_agents):
+                    agent.geometry = Point(i, y)
+                for i, agent in enumerate(moved_agents):
+                    self.assertEqual(list(self.geo_space.agents_at((i, y))), [agent])
+                self.assertEqual(list(self.geo_space.agents_at((0, y - 1))), [])
+
     def test_agents_are_indexed_after_index_is_emptied(self):
         for as_list in (False, True):
             with self.subTest(as_list=as_list):

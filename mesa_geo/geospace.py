@@ -343,6 +343,11 @@ class GeoSpace(GeoBase):
         return self._agent_layer.get_agents_as_GeoDataFrame(agent_cls)
 
 
+# If more than this fraction of agents moved, rebuilding the index is faster than
+# updating it (measured with 200 to 10,000 point agents)
+REBUILD_FRACTION = 0.01
+
+
 class _AgentLayer:
     """
     Layer that contains the GeoAgents. Mainly for internal usage within `GeoSpace`.
@@ -357,6 +362,8 @@ class _AgentLayer:
         # bounds each agent was inserted into the rtree index with, so that
         # entries can be deleted even if the agent's geometry has changed since
         self._indexed_bounds = {}
+        # agents whose geometry changed since the index was last updated, by id
+        self._moved = {}
         # bounds of the layer in [min_x, min_y, max_x, max_y] format
         # While it is possible to calculate the bounds from rtree index,
         # total_bounds is almost always needed (e.g., for plotting), while rtree index is not.
@@ -422,11 +429,38 @@ class _AgentLayer:
 
     def _ensure_index(self):
         """
-        Ensure that the rtree index is created.
+        Ensure that the rtree index is created and up to date.
         """
 
         if self._idx is None:
             self._recreate_rtree()
+        elif self._moved:
+            self._update_rtree()
+
+    def _update_rtree(self):
+        """
+        Update the rtree index for agents whose geometry changed since the last query.
+        """
+
+        # without a geometry, the old entry can stay: no spatial query matches None
+        new_bounds = {
+            unique_id: agent.geometry.bounds
+            for unique_id, agent in self._moved.items()
+            if agent.geometry is not None
+        }
+        self._moved = {}
+
+        if len(new_bounds) > REBUILD_FRACTION * len(self._indexed_bounds):
+            self._indexed_bounds |= new_bounds
+            self._idx = index.Index(
+                (unique_id, bounds, None)
+                for unique_id, bounds in self._indexed_bounds.items()
+            )
+            return
+        for unique_id, bounds in new_bounds.items():
+            self._idx.delete(unique_id, self._indexed_bounds[unique_id])
+            self._idx.insert(unique_id, bounds, None)
+            self._indexed_bounds[unique_id] = bounds
 
     def _recreate_rtree(self, new_agents=None):
         """
@@ -482,6 +516,7 @@ class _AgentLayer:
         """
 
         del self._id_to_agent[agent.unique_id]
+        self._moved.pop(agent.unique_id, None)
         if self._idx is not None:
             # delete with the bounds the agent was indexed with, which differ
             # from its current bounds if its geometry changed after indexing
@@ -491,17 +526,13 @@ class _AgentLayer:
 
     def _on_geometry_change(self, agent):
         """
-        Update the agent's entry in the spatial index and clear cached results.
+        Mark the agent's index entry as outdated and clear cached results.
         """
 
         if self._id_to_agent.get(agent.unique_id) is not agent:
             return  # a copy of an agent in this layer
-        # without a geometry, the old entry can stay: no spatial query matches None
-        if self._idx is not None and agent.geometry is not None:
-            bounds = agent.geometry.bounds
-            self._idx.delete(agent.unique_id, self._indexed_bounds[agent.unique_id])
-            self._idx.insert(agent.unique_id, bounds, None)
-            self._indexed_bounds[agent.unique_id] = bounds
+        if self._idx is not None:
+            self._moved[agent.unique_id] = agent
         self._neighborhood = None
         self._total_bounds = None
 
