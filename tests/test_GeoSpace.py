@@ -1,3 +1,4 @@
+import json
 import random
 import re
 import unittest
@@ -60,6 +61,21 @@ class TestGeoSpace(unittest.TestCase):
 
     def tearDown(self) -> None:
         pass
+
+    def test_geo_interface_serializes_agent_properties(self):
+        self.model.space = mg.GeoSpace(crs="epsg:3857")
+        # One degree east of the prime meridian in Web Mercator.
+        agent = self.agent_creator.create_agent(Point(111319.49079327357, 0))
+        agent.name = "Station"
+        self.model.space.add_agents(agent)
+
+        collection = json.loads(json.dumps(self.model.space.__geo_interface__))
+        feature = collection["features"][0]
+        self.assertEqual(feature["properties"]["unique_id"], agent.unique_id)
+        self.assertEqual(feature["properties"]["name"], "Station")
+        self.assertNotIn("_crs", feature["properties"])
+        np.testing.assert_allclose(feature["geometry"]["coordinates"], [1, 0])
+        self.assertEqual(agent.crs, self.model.space.crs)
 
     def test_add_agents_with_the_same_crs(self):
         self.assertEqual(len(self.geo_space.agents), 0)
