@@ -76,7 +76,7 @@ class GeoAgent(Agent, GeoBase):
 
     def __geo_interface__(self):
         """
-        Return a GeoJSON Feature with geometry in EPSG:4326.
+        Return a GeoJSON Feature without the internal CRS in its properties.
         """
 
         properties = dict(vars(self))
