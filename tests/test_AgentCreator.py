@@ -169,3 +169,30 @@ class TestAgentCreator(unittest.TestCase):
         self.assertEqual(agents[0].Country, "Argentina")
         self.assertEqual(agents[0].geometry, Point(-58.66, -34.58))
         self.assertEqual(agents[0].crs, gdf.crs)
+
+    def test_from_GeoDataFrame_does_not_modify_input_crs(self):
+        """Reprojected input must not mutate the caller's GeoDataFrame (#366)."""
+        gdf = gpd.GeoDataFrame(
+            geometry=[Point(77, 8.5)],
+            crs="EPSG:4326",
+        )
+        original = gdf.copy(deep=True)
+
+        agents = self.agent_creator_with_crs.from_GeoDataFrame(gdf)
+
+        self.assertEqual(gdf.crs, original.crs)
+        self.assertTrue(gdf.geometry.equals(original.geometry))
+        self.assertEqual(agents[0].crs, self.agent_creator_with_crs.crs)
+        self.assertFalse(agents[0].geometry.equals(Point(77, 8.5)))
+
+    def test_from_GeoDataFrame_does_not_modify_input_without_crs(self):
+        """Assigning the agent creator's CRS must not mutate the input (#366)."""
+        gdf = gpd.GeoDataFrame(
+            geometry=[Point(77, 8.5)],
+            crs=None,
+        )
+
+        agents = self.agent_creator_with_crs.from_GeoDataFrame(gdf)
+
+        self.assertIsNone(gdf.crs)
+        self.assertEqual(agents[0].crs, self.agent_creator_with_crs.crs)

@@ -168,10 +168,7 @@ class AgentCreator:
         """
 
         if self.crs:
-            if gdf.crs:
-                gdf.to_crs(self.crs, inplace=True)
-            else:
-                gdf.set_crs(self.crs, inplace=True)
+            gdf = gdf.to_crs(self.crs) if gdf.crs else gdf.set_crs(self.crs)
         else:
             if gdf.crs:
                 self.crs = gdf.crs
