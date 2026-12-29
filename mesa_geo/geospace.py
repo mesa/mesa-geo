@@ -281,7 +281,8 @@ class GeoSpace(GeoBase):
     def remove_agent(self, agent):
         """Remove an agent from the GeoSpace."""
         self._agent_layer.remove_agent(agent)
-        agent._space = None
+        if agent._space is self:  # it may have been added to another space since
+            agent._space = None
         self._total_bounds = None
 
     def _on_geometry_change(self, agent):

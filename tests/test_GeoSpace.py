@@ -161,6 +161,17 @@ class TestGeoSpace(unittest.TestCase):
         self.assertEqual(list(self.geo_space.agents_at((1, 1))), [agent])
         self.assertEqual(list(self.geo_space.agents_at((50, 50))), [])
 
+    def test_change_geometry_after_removal_from_other_space(self):
+        agent = self.agents[0]
+        other_space = mg.GeoSpace()
+        other_space.add_agents(agent)
+        self.geo_space.add_agents(agent)
+        list(self.geo_space.agents_at((1, 1)))  # build the index
+
+        other_space.remove_agent(agent)
+        agent.geometry = Point(50, 50)
+        self.assertEqual(list(self.geo_space.agents_at((50, 50))), [agent])
+
     def test_change_geometry_to_none_and_back(self):
         agent = self.agents[0]
         self.geo_space.add_agents(self.agents)
