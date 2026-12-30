@@ -162,6 +162,8 @@ class AgentCreator:
         """
         Create a list of agents from a GeoDataFrame.
 
+        The ``unique_id`` column is ignored because Mesa assigns IDs automatically.
+
         :param gdf: The GeoDataFrame to create agents from.
         :param set_attributes: Set agent attributes from GeoDataFrame columns.
             Default True.
