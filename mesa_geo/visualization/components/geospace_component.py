@@ -163,7 +163,7 @@ def GeoSpaceLeaflet(model, agent_portrayal, view, tiles, **kwargs):
             )
         )
     for layer in model_view["layers"]["vectors"]:
-        layers.append(ipyleaflet.GeoJSON(element=layer))
+        layers.append(ipyleaflet.GeoJSON.element(data=layer))
     ipyleaflet.Map.element(
         center=view,
         layers=[
