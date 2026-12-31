@@ -944,7 +944,8 @@ class RasterLayer(RasterBase):
         """
 
         super()._to_crs_check(crs)
-        layer = self if inplace else copy.deepcopy(self)
+        # The new layer belongs to the same model, so don't copy the model with it.
+        layer = self if inplace else copy.deepcopy(self, {id(self.model): self.model})
 
         src_crs = rio.crs.CRS.from_user_input(layer.crs)
         dst_crs = rio.crs.CRS.from_user_input(crs)

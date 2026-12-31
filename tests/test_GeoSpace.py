@@ -454,6 +454,15 @@ class TestGeoSpace(unittest.TestCase):
         self.assertIsNot(new_layer_3, space.get_layer("layer_3"))
         self.assertEqual(new_layer_3.crs.to_epsg(), 3857)
 
+    def test_to_crs_keeps_the_model_of_raster_layers(self):
+        self.geo_space.add_layer(
+            mg.RasterLayer(2, 2, "epsg:4326", [0, 0, 2, 2], self.model), name="raster"
+        )
+
+        new_space = self.geo_space.to_crs("epsg:3857")
+
+        self.assertIs(new_space.get_layer("raster").model, self.model)
+
     def test_to_crs_inplace(self):
         model = mesa.Model()
         space = mg.GeoSpace(crs="EPSG:3395")
