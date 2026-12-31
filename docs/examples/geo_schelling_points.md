@@ -22,10 +22,10 @@ There are two types of GeoAgents: people and regions. Each person resides in a r
 
 ## How to run
 
-To run the model interactively, run `mesa runserver` in [this directory](https://github.com/mesa/mesa-examples/tree/main/gis/geo_schelling_points). e.g.
+To run the model interactively, run `solara run app.py` in [this directory](https://github.com/mesa/mesa-examples/tree/main/gis/geo_schelling_points). e.g.
 
 ```bash
-mesa runserver
+solara run app.py
 ```
 
-Then open your browser to [http://127.0.0.1:8521/](http://127.0.0.1:8521/) and press `Start`.
+Then open your browser to [http://127.0.0.1:8765/](http://127.0.0.1:8765/) and press the play button `▶`.
