@@ -76,12 +76,14 @@ class GeoAgent(Agent, GeoBase):
 
     def __geo_interface__(self):
         """
-        Return a GeoJSON Feature. Removes geometry from attributes.
+        Return a GeoJSON Feature without the internal CRS in its properties.
         """
 
         properties = dict(vars(self))
         properties["model"] = str(self.model)
-        geometry = properties.pop("geometry")
+        # The source CRS is internal metadata, not a JSON-serializable property.
+        properties.pop("_crs", None)
+        properties.pop("geometry")
         geometry = self.get_transformed_geometry(self.model.space.transformer)
 
         return {
