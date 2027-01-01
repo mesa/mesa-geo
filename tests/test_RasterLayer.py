@@ -509,6 +509,29 @@ class TestRasterLayer(unittest.TestCase):
         self.assertTrue(self.raster_layer.out_of_bounds(xy=(np.inf, 0.0)))
         self.assertTrue(self.raster_layer.out_of_bounds(xy=(0.0, -np.inf)))
 
+    def test_to_crs_keeps_the_model(self):
+        self.raster_layer.set_band("elevation", 1.0)
+        n_agents = len(self.model.agents)
+
+        new_layer = self.raster_layer.to_crs("epsg:3857")
+
+        self.assertIs(new_layer.model, self.model)
+        for cell in new_layer:
+            self.assertIs(cell.model, self.model)
+        self.assertEqual(len(self.model.agents), n_agents)
+
+        # The layer itself is still a copy
+        new_layer.set_band("elevation", 2.0)
+        new_layer.cells[0][0].elevation = 3.0
+        np.testing.assert_array_equal(self.raster_layer.get_band("elevation"), 1.0)
+
+    def test_to_crs_with_a_model_that_cannot_be_copied(self):
+        with open(os.path.join(self.tmpdir, "log.txt"), "w") as log:
+            self.model.log = log
+            new_layer = self.raster_layer.to_crs("epsg:3857")
+
+        self.assertIs(new_layer.model, self.model)
+
     def test_cell_xy_updates_after_to_crs(self):
         original_xy = self.raster_layer.cells[0][0].xy
         transformed_layer = self.raster_layer.to_crs("epsg:3857")
