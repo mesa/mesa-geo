@@ -80,9 +80,6 @@ examples = [
 homepage = "https://github.com/mesa/mesa-geo"
 repository = "https://github.com/mesa/mesa-geo"
 
-[project.scripts]
-mesa = "mesa.main:cli"
-
 [tool.hatch.build.targets.wheel]
 packages = ["mesa_geo"]
 
