@@ -6,6 +6,7 @@ Raster Layers
 from __future__ import annotations
 
 import copy
+import functools
 import inspect
 import itertools
 import math
@@ -14,11 +15,11 @@ from collections.abc import Callable, Iterable, Iterator, Sequence
 from typing import Any, cast, overload
 
 import numpy as np
+import numpy.typing as npt
 import rasterio as rio
 from affine import Affine
 from mesa import Model
 from mesa.agent import Agent
-from mesa.space import Coordinate, FloatCoordinate, accept_tuple_argument
 from rasterio.warp import (
     Resampling,
     calculate_default_transform,
@@ -27,6 +28,25 @@ from rasterio.warp import (
 )
 
 from mesa_geo.geo_base import GeoBase
+
+# Defined here rather than imported from `mesa.space`, which was removed in Mesa 4.
+Coordinate = tuple[int, int]
+FloatCoordinate = tuple[float, float] | npt.NDArray[float]
+
+
+def accept_tuple_argument[F: Callable[..., Any]](wrapped_function: F) -> F:
+    """
+    Decorator to allow methods that take a list of (x, y) coordinate tuples
+    to also accept a single (x, y) tuple, which is wrapped in a list.
+    """
+
+    @functools.wraps(wrapped_function)
+    def wrapper(instance, positions) -> Any:
+        if len(positions) == 2 and not isinstance(positions[0], tuple):
+            positions = [positions]
+        return wrapped_function(instance, positions)
+
+    return cast(F, wrapper)
 
 
 class RasterBase(GeoBase):
@@ -337,7 +357,8 @@ class Cell(Agent):
 
 class RasterLayer(RasterBase):
     """
-    Some methods in `RasterLayer` are copied from `mesa.space.Grid`, including:
+    Some methods in `RasterLayer` were originally copied from `mesa.space.Grid`
+    (removed in Mesa 4), including:
 
     __getitem__
     __iter__
@@ -363,7 +384,7 @@ class RasterLayer(RasterBase):
     find_empty
     exists_empty_cells
 
-    Another difference is that `mesa.space.Grid` has `self.grid: List[List[Agent | None]]`,
+    Another difference is that `mesa.space.Grid` had `self.grid: List[List[Agent | None]]`,
     whereas it is `self.cells: List[List[Cell]]` here in `RasterLayer`.
     """
 

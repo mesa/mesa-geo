@@ -391,6 +391,25 @@ class TestRasterLayer(unittest.TestCase):
             [cell.pos for cell in self.raster_layer],
         )
 
+    def test_get_cell_list_contents_accepts_single_position(self):
+        single = self.raster_layer.get_cell_list_contents((1, 2))
+        as_list = self.raster_layer.get_cell_list_contents([(1, 2)])
+        self.assertEqual([cell.pos for cell in single], [(1, 2)])
+        self.assertEqual(single, as_list)
+
+    def test_get_cell_list_contents_accepts_list_of_positions(self):
+        cells = self.raster_layer.get_cell_list_contents([(0, 0), (1, 2)])
+        self.assertEqual([cell.pos for cell in cells], [(0, 0), (1, 2)])
+
+    def test_iter_cell_list_contents_accepts_single_position(self):
+        cells = list(self.raster_layer.iter_cell_list_contents((0, 1)))
+        self.assertEqual([cell.pos for cell in cells], [(0, 1)])
+
+    def test_accept_tuple_argument_keeps_method_metadata(self):
+        method = mg.RasterLayer.get_cell_list_contents
+        self.assertEqual(method.__name__, "get_cell_list_contents")
+        self.assertIn("list of the contents", method.__doc__)
+
     def test_deprecated_pos_indices_accessors(self):
         cell = self.raster_layer.cells[0][0]
         with warnings.catch_warnings(record=True) as captured:
