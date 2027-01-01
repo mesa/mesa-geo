@@ -280,6 +280,21 @@ class GeoSpace(GeoBase):
         self._agent_layer.remove_agent(agent)
         self._total_bounds = None
 
+    def set_agent_geometry(self, agent, geometry):
+        """Set the geometry of an agent in the GeoSpace.
+
+        Use this to move an agent or change its shape, instead of assigning
+        ``agent.geometry`` directly, so that spatial queries (e.g., ``agents_at``,
+        ``get_neighbors_within_distance``) and ``total_bounds`` use the new
+        geometry.
+
+        :param GeoAgent agent: The agent to change.
+        :param geometry: The new Shapely geometry, in the crs of the GeoSpace.
+        :raises ValueError: If the agent is not in the GeoSpace.
+        """
+        self._agent_layer.set_agent_geometry(agent, geometry)
+        self._total_bounds = None
+
     def get_relation(self, agent, relation):
         """Return a list of related agents.
 
@@ -346,6 +361,9 @@ class _AgentLayer:
         # rtree index for spatial indexing (e.g., neighbors within distance, agents at pos, etc.)
         self._idx = None
         self._id_to_agent = {}
+        # bounds each agent was inserted into the rtree index with, so that
+        # entries can be deleted even if the agent's geometry has changed since
+        self._indexed_bounds = {}
         # bounds of the layer in [min_x, min_y, max_x, max_y] format
         # While it is possible to calculate the bounds from rtree index,
         # total_bounds is almost always needed (e.g., for plotting), while rtree index is not.
@@ -379,6 +397,7 @@ class _AgentLayer:
         """
 
         self._idx = None
+        self._indexed_bounds = {}
         self._neighborhood = None
         self._total_bounds = None
 
@@ -430,9 +449,13 @@ class _AgentLayer:
         agents = list(self.agents) + new_agents
 
         if len(agents) > 0:
+            self._indexed_bounds = {
+                agent.unique_id: agent.geometry.bounds for agent in agents
+            }
             # Bulk insert agents
             index_data = (
-                (agent.unique_id, agent.geometry.bounds, None) for agent in agents
+                (unique_id, bounds, None)
+                for unique_id, bounds in self._indexed_bounds.items()
             )
             self._idx = index.Index(index_data)
 
@@ -451,12 +474,14 @@ class _AgentLayer:
         if isinstance(agents, GeoAgent):
             agent = agents
             self._id_to_agent[agent.unique_id] = agent
-            if self._idx:
-                self._idx.insert(agent.unique_id, agent.geometry.bounds, None)
+            if self._idx is not None:
+                bounds = agent.geometry.bounds
+                self._idx.insert(agent.unique_id, bounds, None)
+                self._indexed_bounds[agent.unique_id] = bounds
         else:
             for agent in agents:
                 self._id_to_agent[agent.unique_id] = agent
-            if self._idx:
+            if self._idx is not None:
                 # new agents are already in self._id_to_agent, so rebuild from
                 # self.agents only; passing them again would index them twice
                 self._recreate_rtree()
@@ -468,8 +493,28 @@ class _AgentLayer:
         """
 
         del self._id_to_agent[agent.unique_id]
-        if self._idx:
-            self._idx.delete(agent.unique_id, agent.geometry.bounds)
+        if self._idx is not None:
+            # delete with the bounds the agent was indexed with, which differ
+            # from its current bounds if its geometry changed after indexing
+            bounds = self._indexed_bounds.pop(agent.unique_id)
+            self._idx.delete(agent.unique_id, bounds)
+        self._total_bounds = None
+
+    def set_agent_geometry(self, agent, geometry):
+        """
+        Set the geometry of an agent and update its entry in the spatial index.
+        """
+
+        if agent.unique_id not in self._id_to_agent:
+            raise ValueError(f"Agent {agent.unique_id} is not in the layer.")
+        new_bounds = geometry.bounds
+        if self._idx is not None:
+            old_bounds = self._indexed_bounds[agent.unique_id]
+            self._idx.delete(agent.unique_id, old_bounds)
+            self._idx.insert(agent.unique_id, new_bounds, None)
+            self._indexed_bounds[agent.unique_id] = new_bounds
+        agent.geometry = geometry
+        self._neighborhood = None
         self._total_bounds = None
 
     def get_relation(self, agent, relation):
