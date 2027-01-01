@@ -205,7 +205,7 @@ class RasterBase(GeoBase):
             return True
         # Use inverse affine mapping so rotated/sheared rasters are handled
         # correctly (total_bounds alone can include points outside coverage).
-        col, row = (~self.transform) * (x_coord, y_coord)
+        row, col = rio.transform.rowcol(self.transform, x_coord, y_coord, op=float)
         if not (np.isfinite(col) and np.isfinite(row)):
             return True
         # Inverse-transform outputs floats; boundary points can land slightly
@@ -777,10 +777,10 @@ class RasterLayer(RasterBase):
         u = self.model.random.random()
         v = self.model.random.random()
 
-        # Map pixel space to continuous CRS space using Affine matrix
-        x, y = self.transform * (col + u, row + v)
+        # Map pixel space to continuous CRS space using the raster transform
+        x, y = rio.transform.xy(self.transform, row + v, col + u, offset="ul")
 
-        return x, y
+        return float(x), float(y)
 
     def iter_neighborhood(
         self,

@@ -411,8 +411,10 @@ class TestRasterLayer(unittest.TestCase):
         self.assertEqual(bl_cell.pos, (0, 0))
         self.assertEqual(bl_cell.rowcol, (2, 0))
 
-        # Transform logic: x_coord, y_coord = transform * (col + 0.5, row + 0.5)
-        expected_x, expected_y = self.raster_layer.transform * (0.5, 2.5)
+        # Transform logic: pixel center at (row=2, col=0)
+        expected_x, expected_y = rio.transform.xy(
+            self.raster_layer.transform, 2, 0, offset="center"
+        )
         self.assertAlmostEqual(bl_cell.xy[0], expected_x)
         self.assertAlmostEqual(bl_cell.xy[1], expected_y)
 
