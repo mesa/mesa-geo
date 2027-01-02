@@ -943,8 +943,6 @@ class RasterLayer(RasterBase):
             ]
             layer.crs = crs
             layer._update_transform()
-            if getattr(layer, "cells", None):
-                layer._sync_cell_xy()
 
         if not inplace:
             return layer
