@@ -53,7 +53,8 @@ def make_geospace_component(
     :param agent_portrayal: A method that takes a GeoAgent (or a Cell) and returns
         a dictionary of options (or a (r, g, b, a) tuple) for Leaflet.js.
     :param view: Initial map center as ``(latitude, longitude)``. If not provided,
-        the map is centered from ``model.space.total_bounds``.
+        the map is centered from ``model.space.total_bounds`` or at ``(0, 0)``
+        if the space has no bounds.
     :param tiles: An optional tile layer to use. Can be a :class:`RasterWebTile` or
         a :class:`xyzservices.TileProvider`. Default is `xyzservices.providers.OpenStreetMap.Mapnik`.
 
@@ -142,15 +143,12 @@ def GeoSpaceLeaflet(model, agent_portrayal, view, tiles, **kwargs):
     model_view = map_drawer.render(model)
 
     if view is None:
-        # longlat [min_x, min_y, max_x, max_y] to latlong [min_y, min_x, max_y, max_x]
-        transformed_xx, transformed_yy = model.space.transformer.transform(
-            xx=[model.space.total_bounds[0], model.space.total_bounds[2]],
-            yy=[model.space.total_bounds[1], model.space.total_bounds[3]],
-        )
-        view = [
-            (transformed_yy[0] + transformed_yy[1]) / 2,
-            (transformed_xx[0] + transformed_xx[1]) / 2,
-        ]
+        bounds = model_view["layers"]["total_bounds"]
+        if bounds:
+            (south, west), (north, east) = bounds
+            view = [(south + north) / 2, (west + east) / 2]
+        else:
+            view = [0, 0]
 
     layers = (
         [ipyleaflet.TileLayer.element(url=map_drawer.tiles["url"])] if tiles else []
